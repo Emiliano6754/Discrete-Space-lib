@@ -293,15 +293,21 @@ void ang_operator_average(const unsigned int &n_qubits, const unsigned int &qubi
 
 // Calculates the averages of all quadratic operators, where the cross products are replaced by the anticommutator. Can be optimized by reducing the size of Sx/Sy/Sz to their respective variables
 void cartesian_ang_operator_averages(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::Tensor<double, 3> &state_symQ, double &Sx, double &Sy, double &Sz, double &Sx2, double &Sy2, double &Sz2, double &SySz, double &SzSx, double &SxSy) {
-    static const Eigen::Tensor<double, 3> Sx_Pfunc = get_Sx_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> Sy_Pfunc = get_Sy_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> Sz_Pfunc = get_Sz_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> Sx2_Pfunc = get_Sx2_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> Sy2_Pfunc = get_Sy2_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> Sz2_Pfunc = get_Sz2_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> SySz_Pfunc = get_aSySz_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> SzSx_Pfunc = get_aSzSx_Pfunc(n_qubits, qubitstate_size);
-    static const Eigen::Tensor<double, 3> SxSy_Pfunc = get_aSxSy_Pfunc(n_qubits, qubitstate_size);
+    // Cached per thread (this is called inside parallel regions) and recomputed whenever n_qubits changes
+    static thread_local unsigned int cached_n_qubits = 0;
+    static thread_local Eigen::Tensor<double, 3> Sx_Pfunc, Sy_Pfunc, Sz_Pfunc, Sx2_Pfunc, Sy2_Pfunc, Sz2_Pfunc, SySz_Pfunc, SzSx_Pfunc, SxSy_Pfunc;
+    if (n_qubits != cached_n_qubits) {
+        Sx_Pfunc = get_Sx_Pfunc(n_qubits, qubitstate_size);
+        Sy_Pfunc = get_Sy_Pfunc(n_qubits, qubitstate_size);
+        Sz_Pfunc = get_Sz_Pfunc(n_qubits, qubitstate_size);
+        Sx2_Pfunc = get_Sx2_Pfunc(n_qubits, qubitstate_size);
+        Sy2_Pfunc = get_Sy2_Pfunc(n_qubits, qubitstate_size);
+        Sz2_Pfunc = get_Sz2_Pfunc(n_qubits, qubitstate_size);
+        SySz_Pfunc = get_aSySz_Pfunc(n_qubits, qubitstate_size);
+        SzSx_Pfunc = get_aSzSx_Pfunc(n_qubits, qubitstate_size);
+        SxSy_Pfunc = get_aSxSy_Pfunc(n_qubits, qubitstate_size);
+        cached_n_qubits = n_qubits;
+    }
     sym_operator_average(Sx_Pfunc, state_symQ, Sx);
     sym_operator_average(Sy_Pfunc, state_symQ, Sy);
     sym_operator_average(Sz_Pfunc, state_symQ, Sz);
@@ -343,7 +349,7 @@ Eigen::Tensor<double, 3> get_Gfunc(const unsigned int &n_qubits, const unsigned 
     Eigen::Vector3d x;
     double coeff = (1 << (n_qubits + 1)) / ( EIGEN_PI * n_qubits * std::sqrt( EIGEN_PI * n_qubits * correlation_matrix.determinant() ) );
     sym_space_loop(n_qubits, [&](int &m, int &n, int &k) {
-        x = {static_cast<double>(m)/n_qubits, static_cast<double>(n)/n_qubits, static_cast<double>(k)/n_qubits};
+        x = {static_cast<double>(m)/n_qubits, static_cast<double>(k)/n_qubits, static_cast<double>(n)/n_qubits};
         Gfunc(m, n, k) = coeff * std::exp(- static_cast<double>(n_qubits) * (x - x_bar).transpose() * precision_matrix * (x - x_bar) );
     });
     return Gfunc;
@@ -377,7 +383,7 @@ void get_Gfunc(const unsigned int &n_qubits, const unsigned int &qubitstate_size
     Eigen::Vector3d x;
     double coeff = (1 << (n_qubits + 1)) / ( EIGEN_PI * n_qubits * std::sqrt( EIGEN_PI * n_qubits * correlation_matrix.determinant() ) );
     sym_space_loop(n_qubits, [&](int &m, int &n, int &k) {
-        x = {static_cast<double>(m)/n_qubits, static_cast<double>(n)/n_qubits, static_cast<double>(k)/n_qubits};
+        x = {static_cast<double>(m)/n_qubits, static_cast<double>(k)/n_qubits, static_cast<double>(n)/n_qubits};
         Gfunc(m, n, k) = coeff * std::exp(- static_cast<double>(n_qubits) * (x - x_bar).transpose() * precision_matrix * (x - x_bar) );
     });
 }
@@ -409,6 +415,15 @@ Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned i
     return get_symQ(n_qubits, qubitstate_size, Qfunc);
 }
 
+// Returns the squared Hellinger distance between two non-negative symmetric functions, each normalized so that its sum over (m, n, k) is 1.
+// Uses H^2 = 1 - sum sqrt(p q) = (1/2) sum (sqrt(p) - sqrt(q))^2, which can't become negative from rounding
+double hellinger_distance2(const Eigen::Tensor<double, 3> &f, const Eigen::Tensor<double, 3> &g) {
+    const Eigen::Tensor<double, 0> f_sum = f.sum();
+    const Eigen::Tensor<double, 0> g_sum = g.sum();
+    const Eigen::Tensor<double, 0> result = ((f / f_sum(0)).sqrt() - (g / g_sum(0)).sqrt()).square().sum();
+    return 0.5 * result(0);
+}
+
 // Returns the Kravchuck expansion and the Gaussian envelope of the state SymQ. Needs checking, the determinant of correlation_matrix may sometimes be negative, which leads to the sqrt to be undefined.
 void get_Kravchuk_expansion_Gfunc(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::Tensor<double, 3> &symQ, Eigen::Tensor<double, 3> &Gfunc, Eigen::Tensor<double, 3> &Kravchuk_exp) {
     Gfunc.setZero();
@@ -419,7 +434,7 @@ void get_Kravchuk_expansion_Gfunc(const unsigned int &n_qubits, const unsigned i
     Eigen::Vector3d x;
     double coeff = (1 << (n_qubits + 1)) / ( EIGEN_PI * n_qubits * std::sqrt( EIGEN_PI * n_qubits * correlation_matrix.determinant() ) );
     sym_space_loop(n_qubits, [&](int &m, int &n, int &k) {
-        x = {static_cast<double>(m)/n_qubits, static_cast<double>(n)/n_qubits, static_cast<double>(k)/n_qubits};
+        x = {static_cast<double>(m)/n_qubits, static_cast<double>(k)/n_qubits, static_cast<double>(n)/n_qubits};
         Gfunc(m, n, k) = coeff * std::exp(- static_cast<double>(n_qubits) * (x - x_bar).transpose() * precision_matrix * (x - x_bar) );
     });
     Eigen::Tensor<double, 3> Nm, Nn, Nk, K1m, K1n, K1k, m, n, k;
@@ -442,6 +457,15 @@ void get_Kravchuk_expansion_Gfunc(const unsigned int &n_qubits, const unsigned i
     K1m = - (2.0/n_qubits) * m + static_cast<double>(1);
     K1n = - (2.0/n_qubits) * n + static_cast<double>(1);
     K1k = - (2.0/n_qubits) * k + static_cast<double>(1);
-    Kravchuk_exp = Nm * Nn * Nk * ( (Sx/SQRT3) * K1m + (Sz/SQRT3) * K1n * n) + (Sy/SQRT3) * K1k + (1.0 / (3 * n_qubits *(n_qubits - 1))) * ( (Sx2 - n_qubits)*(2*m*m - 2*n_qubits*m + static_cast<double>(n_qubits*(n_qubits-1)/2)) + (Sz2 - n_qubits)*(2*n*n - 2*n_qubits*n + static_cast<double>(n_qubits*(n_qubits-1)/2)) + (Sy2 - n_qubits)*(2*k*k - 2*n_qubits*k + static_cast<double>(n_qubits*(n_qubits-1)/2)) ) + (1.0/6)*( (SySz + 2*SQRT3*Sx)*K1n*K1k + (SxSy + 2*SQRT3*Sz)*K1m*K1k + (SzSx + 2*SQRT3*Sy)*K1m*K1n + static_cast<double>(1));
+    // Degree 2 Kravchuk polynomials
+    const Eigen::Tensor<double, 3> K2m = 2.0*m*m - 2.0*n_qubits*m + static_cast<double>(n_qubits*(n_qubits-1)/2);
+    const Eigen::Tensor<double, 3> K2n = 2.0*n*n - 2.0*n_qubits*n + static_cast<double>(n_qubits*(n_qubits-1)/2);
+    const Eigen::Tensor<double, 3> K2k = 2.0*k*k - 2.0*n_qubits*k + static_cast<double>(n_qubits*(n_qubits-1)/2);
+    const Eigen::Tensor<double, 3> linear = (1.0/SQRT3) * (Sx*K1m + Sz*K1n + Sy*K1k);
+    const Eigen::Tensor<double, 3> quadratic = (1.0 / (3.0 * n_qubits * (n_qubits - 1))) * ( (Sx2 - n_qubits)*K2m + (Sz2 - n_qubits)*K2n + (Sy2 - n_qubits)*K2k );
+    // SySz, SzSx and SxSy are averages of half the anticommutator, hence 1/3 and SQRT3 instead of the 1/6 and 2*SQRT3 that go with the full one
+    const Eigen::Tensor<double, 3> cross = (1.0/3.0) * ( (SySz + SQRT3*Sx)*K1n*K1k + (SxSy + SQRT3*Sz)*K1m*K1k + (SzSx + SQRT3*Sy)*K1m*K1n );
+    // symQ is zero for odd m + n + k and K_{N-a}(m) = (-1)^m K_a(m), so the terms (a, b, c) and (N-a, N-b, N-c) have the same coefficient and are equal inside the symmetric space. The factor of 2 accounts for the latter
+    Kravchuk_exp = 2.0 * Nm * Nn * Nk * (linear + quadratic + cross + 1.0);
     Kravchuk_exp *= sym_space_mask(n_qubits);
 }

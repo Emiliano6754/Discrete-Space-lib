@@ -13,7 +13,7 @@ Eigen::VectorXd Dicke_superposition(const unsigned int &n_qubits, const unsigned
     for (unsigned int k = 0; k < qubitstate_size; k++) {
         sum = 0;
         for (unsigned int eta = 0; eta < qubitstate_size; eta++) {
-            sum += (std::popcount(eta) == half) * (1.0 - 2 * std::popcount(eta & k));
+            sum += (std::popcount(eta) == half) * sign(std::popcount(eta & k));
         }
         state(k) = (std::popcount(k) == half) + coef * sum;
     }
@@ -40,14 +40,14 @@ Eigen::VectorXd GHZ_state(const unsigned int &n_qubits) {
     return state;
 }
 
-// Returns the normalized cluster state with n_qubits
+// Returns the normalized ring cluster state with n_qubits
 Eigen::VectorXd cluster_state(const unsigned int &n_qubits, const unsigned int &qubitstate_size) {
     Eigen::VectorXd state = Eigen::VectorXd::Zero(qubitstate_size);
     const double norm = 1.0 / std::sqrt(1 << n_qubits);
     unsigned int upper_bit_mask = 1 << (n_qubits - 1); 
     int sign_sum = 0;
     for (unsigned int eta = 0; eta < qubitstate_size; eta++) {
-        sign_sum = std::popcount(eta & (eta << 1)) + (eta & upper_bit_mask) ? eta & 1 : 0;
+        sign_sum = std::popcount(eta & (eta << 1)) + ((eta & upper_bit_mask) ? (eta & 1) : 0);
         state(eta) = norm * ( 1.0 - 2 * (sign_sum % 2) );
     }
     return state;
@@ -55,7 +55,7 @@ Eigen::VectorXd cluster_state(const unsigned int &n_qubits, const unsigned int &
 
 // Returns the normalized singlet state (n_qubits/2 pairs of bi-partite singlet states) with n_qubits even
 Eigen::VectorXd singlet_state(const unsigned int &n_qubits) {
-    Eigen::Vector4d singlet_pair{0, 1.0 / std::sqrt(2), 0, -1.0 / std::sqrt(2)};
+    Eigen::Vector4d singlet_pair{0, 1.0 / std::sqrt(2), -1.0 / std::sqrt(2), 0};
     Eigen::VectorXd state = singlet_pair;
     const unsigned int n_pairs = n_qubits / 2;
     Eigen::MatrixXd product;

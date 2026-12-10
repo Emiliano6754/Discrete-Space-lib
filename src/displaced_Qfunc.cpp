@@ -79,7 +79,7 @@ static void for_all_lClifford_symQ(const unsigned int &n_qubits, const unsigned 
 // Maximizes the Hellinger distance of a Q function to its gaussian envelope and the Rmnk distribution, after displacements Z^mu X^nu. Returns both maximum distances, in the order {distance to G, distance to R}, together with the corresponding parameters of the optimizers in the order {mu, nu}, in the same order of distance to G then to R
 void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const Eigen::Tensor<double, 3> &symQ, double &max_distance_G, double &max_distance_R, std::tuple<unsigned int, unsigned int> &max_displacement_G, std::tuple<unsigned int, unsigned int> &max_displacement_R) {
     struct thread_variables {
-        Eigen::Tensor<double, 0> current_distance;
+        double current_distance;
         Eigen::Tensor<double, 3> Gfunc;
         double local_max_G = 0;
         double local_max_R = 0;
@@ -92,8 +92,6 @@ void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &q
     max_distance_G = 0;
     max_distance_R = 0;
 
-    double norm_const = qubitstate_size * std::sqrt(qubitstate_size);
-    
     for_all_displaced_symQ(n_qubits, qubitstate_size, Qfunc,
     [&]()->thread_variables {
         thread_variables vars;
@@ -105,16 +103,15 @@ void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &q
         // Calculate the new Gaussian envelope G
         get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc, thread_variables.Gfunc);
         // Calculate distance to G
-        thread_variables.current_distance = (thread_variables.Gfunc * sym_Qfunc).sqrt().sum();
-        if ( 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) ) > thread_variables.local_max_G) {
-            thread_variables.local_max_G = 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, thread_variables.Gfunc);
+        if ( thread_variables.current_distance > thread_variables.local_max_G) {
+            thread_variables.local_max_G = thread_variables.current_distance;
             thread_variables.local_max_G_displacement = {mu, nu};
         }
         // Calculate distance to R
-        thread_variables.current_distance = (Rmnk * sym_Qfunc).sqrt().sum();
-        // The actual identity Q function is given by Rmnk/2^N, thus divide the distance by an extra 2^N/2
-        if ( 1.0 - ( thread_variables.current_distance(0) / norm_const ) > thread_variables.local_max_R) {
-            thread_variables.local_max_R = 1.0 - ( thread_variables.current_distance(0) / norm_const );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, Rmnk);
+        if ( thread_variables.current_distance > thread_variables.local_max_R) {
+            thread_variables.local_max_R = thread_variables.current_distance;
             thread_variables.local_max_R_displacement = {mu, nu};
         }
     },
@@ -134,7 +131,7 @@ void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &q
 // Maximizes the Hellinger distance of a Q function to its gaussian envelope and the Rmnk distribution, after displacements and Hadamard gates H^gamma Z^mu X^nu (it is assumed that the displacement is applied first). Returns both maximum distances, in the order {distance to G, distance to R}, together with the corresponding parameters of the optimizers in the order {mu, nu, gamma}, in the same order of distance to G then to R
 void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const Eigen::Tensor<double, 3> &symQ, double &max_distance_G, double &max_distance_R, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_G, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_R) {
     struct thread_variables {
-        Eigen::Tensor<double, 0> current_distance;
+        double current_distance;
         Eigen::Tensor<double, 3> Gfunc;
         double local_max_G = 0;
         double local_max_R = 0;
@@ -147,8 +144,6 @@ void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &q
     max_distance_G = 0;
     max_distance_R = 0;
 
-    double norm_const = qubitstate_size * std::sqrt(qubitstate_size);
-    
     for_all_lClifford_symQ(n_qubits, qubitstate_size, Qfunc,
     [&]()->thread_variables {
         thread_variables vars;
@@ -160,16 +155,15 @@ void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &q
         // Calculate the new Gaussian envelope G
         get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc, thread_variables.Gfunc);
         // Calculate distance to G
-        thread_variables.current_distance = (thread_variables.Gfunc * sym_Qfunc).sqrt().sum();
-        if ( 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) ) > thread_variables.local_max_G) {
-            thread_variables.local_max_G = 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, thread_variables.Gfunc);
+        if ( thread_variables.current_distance > thread_variables.local_max_G) {
+            thread_variables.local_max_G = thread_variables.current_distance;
             thread_variables.local_max_G_Clifford = {mu, nu, gamma};
         }
         // Calculate distance to R
-        thread_variables.current_distance = (Rmnk * sym_Qfunc).sqrt().sum();
-        // The actual identity Q function is given by Rmnk/2^N, thus divide the distance by an extra 2^N/2
-        if ( 1.0 - ( thread_variables.current_distance(0) / norm_const ) > thread_variables.local_max_R) {
-            thread_variables.local_max_R = 1.0 - ( thread_variables.current_distance(0) / norm_const );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, Rmnk);
+        if ( thread_variables.current_distance > thread_variables.local_max_R) {
+            thread_variables.local_max_R = thread_variables.current_distance;
             thread_variables.local_max_R_Clifford = {mu, nu, gamma};
         }
     },

@@ -12,7 +12,7 @@ Eigen::VectorXd Dicke_state(const unsigned int &n_qubits, const unsigned int &k,
 // Returns the normalized GHZ state 1/sqrt(2)(|0,N> + |N,N>) with n_qubits
 Eigen::VectorXd GHZ_state(const unsigned int &n_qubits);
 
-// Returns the normalized cluster state with n_qubits
+// Returns the normalized ring cluster state with n_qubits
 Eigen::VectorXd cluster_state(const unsigned int &n_qubits, const unsigned int &qubitstate_size);
 
 // Returns the normalized singlet state (n_qubits/2 pairs of bi-partite singlet states) with n_qubits even
