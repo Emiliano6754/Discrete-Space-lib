@@ -77,6 +77,23 @@ Eigen::VectorXcd su2_coherent_state(const unsigned int &n_qubits, const unsigned
     return state;
 }
 
+// Returns H^gamma applied to state, with a Hadamard gate on every qubit j such that the j-th bit of gamma is 1
+Eigen::VectorXcd apply_hadamards(const unsigned int &gamma, Eigen::VectorXcd state) {
+    const double norm = 1.0 / std::sqrt(2);
+    for (unsigned int bit = 1; bit < state.size(); bit <<= 1) {
+        if (gamma & bit) {
+            for (unsigned int eta = 0; eta < state.size(); eta++) {
+                if (!(eta & bit)) {
+                    const std::complex<double> zero = state(eta), one = state(eta | bit);
+                    state(eta) = norm * (zero + one);
+                    state(eta | bit) = norm * (zero - one);
+                }
+            }
+        }
+    }
+    return state;
+}
+
 // Returns the normalized W state with n_qubits
 Eigen::VectorXd W_state(const unsigned int &n_qubits, const unsigned int &qubitstate_size) {
     Eigen::VectorXd state = Eigen::VectorXd::Zero(qubitstate_size);

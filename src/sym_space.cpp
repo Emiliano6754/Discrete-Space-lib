@@ -99,7 +99,7 @@ double reduced_C3(const unsigned int &n_qubits, const int &h1, const int &h2, co
     return res;
 }
 
-// Returns renormalized g_mnk(p,q,r) as a kravchuk_exp on m, n, k, with p, q, r as parameters. To get g_mnk, evaluate gmnk with binom_eval or output as tensor with as_binom_tensor. If p, q, r are not valid weights, returns a zero expansion
+// Returns renormalized g_mnk(p,q,r) as a kravchuk_exp on m, n, k, with p, q, r as parameters. To get g_mnk, evaluate gmnk with binom_eval or output as tensor with as_binom_tensor. If p, q, r are not valid weights, returns a zero expansion. Here g_mnk(p,q,r) sums (-1)^(alpha.eta + beta.gamma) over all alpha, beta with weights (m,n,k), for fixed gamma, eta with p = h(gamma) (Z weight), q = h(eta) (X weight) and r = h(gamma + eta)
 kravchuk_exp get_kravchuk_gmnk(unsigned int const &n_qubits, unsigned int const &p, unsigned int const &q, unsigned int const &r) {
     kravchuk_exp gmnk(n_qubits);
     // Check if the parameters are valid weights
@@ -112,7 +112,7 @@ kravchuk_exp get_kravchuk_gmnk(unsigned int const &n_qubits, unsigned int const 
     for (int j3 = 0; j3 <= n_qubits; j3++) {
         for (int j2 = 0; j2 <= n_qubits; j2++) {
             for (int j1 = 0; j1 <= n_qubits; j1++) {
-                gmnk(j1, j2, j3) = norm * reduced_C3(n_qubits, p, q, r, j1, j2, j3) / (Nchoose[j1] * Nchoose[j2] * Nchoose[j3]);
+                gmnk(j1, j2, j3) = norm * reduced_C3(n_qubits, p, q, r, j3, j2, j1) / (Nchoose[j1] * Nchoose[j2] * Nchoose[j3]);
             }
         }
     }
@@ -143,6 +143,17 @@ std::vector<kravchuk_exp> get_all_gmnk(unsigned int const &n_qubits) {
     }
     std::cout << "Finished calculating all gmnk" << std::endl;
     return gmnk;
+}
+
+// Returns a const reference to the cached output of get_all_gmnk. Recomputes the cache whenever n_qubits differs from the last input
+std::vector<kravchuk_exp> const& cached_all_gmnk(unsigned int const &n_qubits) {
+    static unsigned int current_n_qubits = 0;
+    static std::vector<kravchuk_exp> cache;
+    if (n_qubits != current_n_qubits) {
+        cache = get_all_gmnk(n_qubits);
+        current_n_qubits = n_qubits;
+    }
+    return cache;
 }
 
 // Returns a tensor with the P function of S•v, assuming v is normalized

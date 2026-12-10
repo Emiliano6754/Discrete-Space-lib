@@ -1,4 +1,4 @@
-// Checks the Q function -> symmetrized Q -> G -> Hellinger distance chain against its definitions.
+// Checks the Q function -> symmetrized Q -> G -> Hellinger distance chain, g_mnk and the maximization over H^gamma Z^mu X^nu against their definitions.
 // From DiscreteSpace/, after running build.sh (-march=native must match the library, since it sets the memory alignment Eigen uses):
 //   g++ -I ../lib/eigen -Iinclude -O2 -march=native -fopenmp -std=c++23 tests/test_distances.cpp build/libdiscrete_space.a -o build/test_distances.o && ./build/test_distances.o
 #include<algorithm>
@@ -7,9 +7,11 @@
 #include<complex>
 #include<cstdio>
 #include<string>
+#include<tuple>
 #include<Eigen/Dense>
 #include<Qfunc.h>
 #include<discrete_math.h>
+#include<displaced_Qfunc.h>
 #include<states.h>
 #include<sym_space.h>
 
@@ -130,7 +132,95 @@ static double pair_correlation(const Eigen::VectorXcd &psi, const char &P, const
     return res.real();
 }
 
+// g_mnk(p,q,r) against a direct sum of (-1)^(alpha.eta + beta.gamma), for one gamma, eta of every weight
+static void check_gmnk(const unsigned int &N) {
+    const unsigned int size = 1 << N;
+    Eigen::Tensor<bool, 3> checked(N + 1, N + 1, N + 1);
+    checked.setConstant(false);
+    for (unsigned int gamma = 0; gamma < size; gamma++)
+        for (unsigned int eta = 0; eta < size; eta++) {
+            const unsigned int p = std::popcount(gamma), q = std::popcount(eta), r = std::popcount(gamma ^ eta);
+            if (checked(p, q, r)) continue;
+            checked(p, q, r) = true;
+            Eigen::Tensor<double, 3> direct(N + 1, N + 1, N + 1);
+            direct.setZero();
+            for (unsigned int alpha = 0; alpha < size; alpha++)
+                for (unsigned int beta = 0; beta < size; beta++)
+                    direct(std::popcount(alpha), std::popcount(beta), std::popcount(alpha ^ beta)) += sign(std::popcount(alpha & eta), std::popcount(beta & gamma));
+            const Eigen::Tensor<double, 0> max_diff = (direct - get_gmnk(N, p, q, r)).abs().maximum();
+            check("gmnk N=" + std::to_string(N), max_diff(0), 0, 1e-8);
+        }
+}
+
+// Symmetrized Q function of an SU(2) coherent state from eq. 15 of reference.pdf
+static void check_su2_characteristic(const unsigned int &N) {
+    const unsigned int size = 1 << N;
+    const double theta = 1.1, phi = 0.7;
+    const double nx = std::sin(theta) * std::cos(phi), ny = std::sin(theta) * std::sin(phi), nz = std::cos(theta);
+    Eigen::Tensor<double, 3> characteristic = get_Rmnk(N);
+    sym_space_loop(N, [&](int const &r, int const &q, int const &p) {
+        characteristic(p, q, r) *= std::pow(nx, (-p + q + r) / 2) * std::pow(ny, (p + q - r) / 2) * std::pow(nz, (p - q + r) / 2);
+    });
+    const Eigen::Tensor<double, 0> max_diff = (characteristic_symQ(N, size, characteristic) - get_symQ(N, size, su2_coherent_state(N, size, theta, phi))).abs().maximum();
+    check("eq. 15 N=" + std::to_string(N), max_diff(0), 0, 1e-5);
+}
+
+// H^gamma Z^mu X^nu |psi>, applying one gate at a time
+static Eigen::VectorXcd apply_gates(const Eigen::VectorXcd &psi, const unsigned int &N, const unsigned int &mu, const unsigned int &nu, const unsigned int &gamma) {
+    Eigen::VectorXcd res(psi.size());
+    for (unsigned int kappa = 0; kappa < psi.size(); kappa++)
+        res(kappa) = sign(std::popcount(kappa & mu)) * psi(kappa ^ nu);
+    for (unsigned int j = 0; j < N; j++)
+        if ((gamma >> j) & 1) {
+            const Eigen::VectorXcd old = res;
+            for (unsigned int kappa = 0; kappa < psi.size(); kappa++)
+                res(kappa) = (old(kappa & ~(1u << j)) + sign(kappa >> j) * old(kappa | (1u << j))) / std::sqrt(2.0);
+        }
+    return res;
+}
+
+static void check_lClifford(const std::string &label, const unsigned int &N, const Eigen::VectorXcd &psi) {
+    const unsigned int size = 1 << N;
+    const Eigen::Tensor<double, 3> R = get_Rmnk(N);
+    auto distances = [&](const unsigned int &mu, const unsigned int &nu, const unsigned int &gamma) {
+        const Eigen::Tensor<double, 3> symQ = get_symQ(N, size, apply_gates(psi, N, mu, nu, gamma));
+        return std::pair<double, double>(hellinger_distance2(symQ, get_Gfunc(N, size, symQ)), hellinger_distance2(symQ, R));
+    };
+    double expected_G = 0, expected_R = 0;
+    for (unsigned int mu = 0; mu < size; mu++)
+        for (unsigned int nu = 0; nu < size; nu++)
+            for (unsigned int gamma = 0; gamma < size; gamma++) {
+                const auto [G, R] = distances(mu, nu, gamma);
+                expected_G = std::max(expected_G, G);
+                expected_R = std::max(expected_R, R);
+            }
+    double max_G, max_R;
+    std::tuple<unsigned int, unsigned int, unsigned int> gates_G, gates_R;
+    max_lClifford_distances(N, size, psi, max_G, max_R, gates_G, gates_R);
+    const std::string name = label + " N=" + std::to_string(N) + " H^gamma Z^mu X^nu ";
+    check(name + "max G", max_G, expected_G, 1e-9);
+    check(name + "max R", max_R, expected_R, 1e-9);
+    // The returned gates must reproduce the maxima
+    check(name + "gates G", std::apply(distances, gates_G).first, max_G, 1e-9);
+    check(name + "gates R", std::apply(distances, gates_R).second, max_R, 1e-9);
+}
+
 int main() {
+    for (unsigned int N : {2u, 3u, 4u, 5u}) {
+        check_gmnk(N);
+        check_su2_characteristic(N);
+    }
+    for (unsigned int N : {2u, 3u, 4u}) {
+        const unsigned int size = 1 << N;
+        Eigen::VectorXcd generic(size); // No symmetries, so that the order of the gates matters
+        for (unsigned int kappa = 0; kappa < size; kappa++)
+            generic(kappa) = cd(std::cos(1.3 * kappa * kappa + 0.4), std::sin(2.1 * kappa + 0.9) * std::cos(0.5 * kappa));
+        generic.normalize();
+        check_lClifford("generic", N, generic);
+        check_lClifford("GHZ", N, GHZ_state(N).cast<cd>());
+        check_lClifford("W", N, W_state(N, size).cast<cd>());
+    }
+
     // Several N in the same process, so that stale caches are caught as well
     for (unsigned int N : {4u, 6u, 8u}) {
         const unsigned int size = 1 << N;

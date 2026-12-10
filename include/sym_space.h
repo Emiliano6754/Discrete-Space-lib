@@ -34,7 +34,7 @@ unsigned int C3(const unsigned int &n_qubits, const int &h1, const int &h2, cons
 // Returns sum_h7 R_{h1h2h3}^{-1} C3(h). Checked for all possibilities with n_qubits = 3 and they are correctly generated. Could compare with a direct delta sum for bigger n_qubits
 double reduced_C3(const unsigned int &n_qubits, const int &h1, const int &h2, const int &h3, const int &h4, const int &h5, const int &h6);
 
-// Returns renormalized g_mnk(p,q,r) as a kravchuk_exp on m, n, k, with p, q, r as parameters. To get g_mnk, evaluate gmnk with binom_eval or output as tensor with as_binom_tensor. If p, q, r are not valid weights, returns a zero expansion
+// Returns renormalized g_mnk(p,q,r) as a kravchuk_exp on m, n, k, with p, q, r as parameters. To get g_mnk, evaluate gmnk with binom_eval or output as tensor with as_binom_tensor. If p, q, r are not valid weights, returns a zero expansion. Here g_mnk(p,q,r) sums (-1)^(alpha.eta + beta.gamma) over all alpha, beta with weights (m,n,k), for fixed gamma, eta with p = h(gamma) (Z weight), q = h(eta) (X weight) and r = h(gamma + eta)
 kravchuk_exp get_kravchuk_gmnk(unsigned int const &n_qubits, unsigned int const &p, unsigned int const &q, unsigned int const &r);
 
 // Returns g_mnk(p,q,r) evaluated over all symmetric space, with p, q, r as parameters. If p, q, r are not valid weights, returns a zero tensor
@@ -43,11 +43,14 @@ Eigen::Tensor<double, 3> get_gmnk(unsigned int const &n_qubits, unsigned int con
 // Returns g_mnk(p,q,r) for (p,q,r) in all symmetric space, stored in the order p, q, r. For values outside of the symmetric space, returns zero polynomials
 std::vector<kravchuk_exp> get_all_gmnk(unsigned int const &n_qubits);
 
-// Returns the symmetric Q function of a state given by its characteristic function, as an Eigen::Tensor
+// Returns a const reference to the cached output of get_all_gmnk. Recomputes the cache whenever n_qubits differs from the last input
+std::vector<kravchuk_exp> const& cached_all_gmnk(unsigned int const &n_qubits);
+
+// Returns the symmetric Q function of a state given by its characteristic function, as an Eigen::Tensor. characteristic(p, q, r) is the sum of the expected values of all Pauli strings with Z weight p, X weight q and r = h(gamma + eta), including their signs
 template<typename T>
 Eigen::Tensor<double, 3> characteristic_symQ(unsigned int const &n_qubits, unsigned int const &qubitstate_size, Eigen::Tensor<T, 3> &characteristic) {
-    constexpr double SQRT3 = 1.73205080756;
-    static std::vector<kravchuk_exp> gmnk = get_all_gmnk(n_qubits);
+    constexpr double SQRT3 = 1.73205080756887;
+    std::vector<kravchuk_exp> const& gmnk = cached_all_gmnk(n_qubits);
     std::unique_ptr<double[]> sqrt3_buffer = std::make_unique<double[]>(n_qubits + 1);
     double sqrt3_power = 1;
     for (int j = 0; j <= n_qubits; j++) {
