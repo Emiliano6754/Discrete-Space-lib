@@ -14,6 +14,8 @@ g++ -c -I ~/dev/macroscopic_correlations/lib/eigen -O3 -ffast-math -march=native
 
 g++ -c -I ~/dev/macroscopic_correlations/lib/eigen -O3 -ffast-math -march=native -pthread -fopenmp -std=c++23 src/kravchuk.cpp -Iinclude -o build/kravchuk.o
 
-ar rcs build/libdiscrete_space.a build/discrete_math.o build/GF2N.o build/GF2N_matrix.o build/sym_space.o build/Qfunc.o build/displaced_Qfunc.o build/states.o build/kravchuk.o
+g++ -c -I ~/dev/macroscopic_correlations/lib/eigen -O3 -ffast-math -march=native -pthread -fopenmp -std=c++23 src/Pauli.cpp -Iinclude -o build/Pauli.o
+
+ar rcs build/libdiscrete_space.a build/discrete_math.o build/GF2N.o build/GF2N_matrix.o build/sym_space.o build/Qfunc.o build/displaced_Qfunc.o build/states.o build/kravchuk.o build/Pauli.o
 
 read -p "Press enter to continue"

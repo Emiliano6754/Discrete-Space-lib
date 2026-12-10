@@ -17,19 +17,11 @@ static void for_all_displaced_symQ(const unsigned int &n_qubits, const unsigned 
         auto thread_vars = init_thread_vars();
 
         Eigen::Tensor<double, 3> sym_Qfunc(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-        unsigned int alpha_p, beta_p;
 
         #pragma omp for collapse(2) nowait
         for (unsigned int mu = 0; mu < qubitstate_size; ++mu) {
             for (unsigned int nu = 0; nu < qubitstate_size; ++nu) {
-                sym_Qfunc.setZero();
-                for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-                    alpha_p = alpha ^ mu;
-                    for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-                        beta_p = beta ^ nu;
-                        sym_Qfunc(std::popcount(alpha_p), std::popcount(beta_p), std::popcount(alpha_p ^ beta_p)) += Qfunc(alpha, beta); // Should test if it is faster to make the sums in symQfunc or Qfunc
-                    }
-                }
+                get_displaced_symQ(n_qubits, qubitstate_size, Qfunc, mu, nu, sym_Qfunc);
                 operate_symQ(sym_Qfunc, thread_vars, mu, nu);
             }
         }
