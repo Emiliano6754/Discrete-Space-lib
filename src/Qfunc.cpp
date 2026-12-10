@@ -4,7 +4,7 @@
 #include<filesystem>
 
 // Stores all powers of xi from 0 t n_qubits in xi_buffer. Assumes xi_buffer already allocates enough memory
-inline void initialize_xi_buffer(const unsigned int &n_qubits, const std::complex<double> &xi, std::complex<double>* xi_buffer) {
+inline void initialize_xi_buffer(const unsigned int &n_qubits, const std::complex<double> &xi, std::vector<std::complex<double>> &xi_buffer) {
     xi_buffer[0] = 1;
     for (unsigned int n = 1; n <= n_qubits; n++) {
         xi_buffer[n] = xi * xi_buffer[n - 1];
@@ -16,7 +16,7 @@ Eigen::MatrixXd pure_Qfunc_from_operational(const unsigned int &n_qubits, const 
     Eigen::MatrixXd Qfunc(qubitstate_size, qubitstate_size);
     const std::complex<double> xi = 0.5 * (sqrt(3)-1) * std::complex<double>(1.0,1.0);
     const double norm = 1.0 / std::pow((1 + std::norm(xi)), n_qubits);
-    std::complex<double>* xi_conj_buffer = static_cast<std::complex<double>*>( _malloca((n_qubits + 1) * sizeof(std::complex<double>)) );
+    std::vector<std::complex<double>> xi_conj_buffer(n_qubits + 1);
     initialize_xi_buffer(n_qubits, std::conj(xi), xi_conj_buffer);
     
     #pragma omp parallel
@@ -42,7 +42,7 @@ Eigen::MatrixXd pure_Qfunc_from_operational(const unsigned int &n_qubits, const 
     Eigen::MatrixXd Qfunc(qubitstate_size, qubitstate_size);
     const std::complex<double> xi = 0.5 * (sqrt(3)-1) * std::complex<double>(1.0,1.0);
     const double norm = 1.0 / std::pow((1 + std::norm(xi)), n_qubits);
-    std::complex<double>* xi_conj_buffer = static_cast<std::complex<double>*>( _malloca((n_qubits + 1) * sizeof(std::complex<double>)) );
+    std::vector<std::complex<double>> xi_conj_buffer(n_qubits + 1);
     initialize_xi_buffer(n_qubits, std::conj(xi), xi_conj_buffer);
     
     #pragma omp parallel
