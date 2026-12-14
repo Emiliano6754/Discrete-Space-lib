@@ -7,6 +7,8 @@
 #include<Eigen/Dense>
 #include<unsupported/Eigen/CXX11/Tensor>
 #include<kravchuk.h>
+#include "gmnk.h"
+#include <cmath>
 
 // Executes func(int m, int n, int k) over the whole valid triples (m, n, k) of the symmetric space
 template <typename Func>
@@ -48,22 +50,18 @@ std::vector<kravchuk_exp> const& cached_all_gmnk(unsigned int const &n_qubits);
 
 // Returns the symmetric Q function of a state given by its characteristic function, as an Eigen::Tensor. characteristic(p, q, r) is the sum of the expected values of all Pauli strings with Z weight p, X weight q and r = h(gamma + eta), including their signs
 template<typename T>
-Eigen::Tensor<double, 3> characteristic_symQ(unsigned int const &n_qubits, unsigned int const &qubitstate_size, Eigen::Tensor<T, 3> &characteristic) {
-    constexpr double SQRT3 = 1.73205080756887;
-    std::vector<kravchuk_exp> const& gmnk = cached_all_gmnk(n_qubits);
-    std::unique_ptr<double[]> sqrt3_buffer = std::make_unique<double[]>(n_qubits + 1);
-    double sqrt3_power = 1;
-    for (int j = 0; j <= n_qubits; j++) {
-        sqrt3_buffer[j] = sqrt3_power;
-        sqrt3_power /= SQRT3;
-    }
-    double norm = 1.0 / (1 << n_qubits);
-    kravchuk_exp exp_symQ(n_qubits);
-    // p is the last index so that it runs faster, for cache efficiency
-    sym_space_loop(n_qubits, [&](int const &r, int const &q, int const &p) {
-        exp_symQ.sum_mult(gmnk[p + (q + r * (n_qubits + 1)) * (n_qubits + 1)], norm * sqrt3_buffer[(p+q+r)/2] * characteristic(p, q, r));
+Eigen::Tensor<double, 3> characteristic_symQ(unsigned int const &n_qubits,
+        unsigned int const & /* qubitstate_size */, const Eigen::Tensor<T, 3> &characteristic) {
+    const Eigen::Index d=Eigen::Index(n_qubits)+1;
+    for (int axis=0; axis<3; ++axis)
+        if (characteristic.dimension(axis)!=d)
+            throw std::invalid_argument("characteristic must have shape (N+1)^3");
+    Eigen::Tensor<double,3> weighted(d,d,d);
+    weighted.setZero();
+    sym_space_loop(n_qubits,[&](int p,int q,int r) {
+        weighted(p,q,r)=characteristic(p,q,r)*std::pow(1/std::sqrt(3.),(p+q+r)/2);
     });
-    return exp_symQ.as_binom_tensor();
+    return gmnk_transform(weighted,true);
 }
 
 // Returns the P function of S•v evaluated in (m, n, k), assuming v is normalized

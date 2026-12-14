@@ -103,30 +103,33 @@ double reduced_C3(const unsigned int &n_qubits, const int &h1, const int &h2, co
 kravchuk_exp get_kravchuk_gmnk(unsigned int const &n_qubits, unsigned int const &p, unsigned int const &q, unsigned int const &r) {
     kravchuk_exp gmnk(n_qubits);
     // Check if the parameters are valid weights
-    if (r < std::abs(static_cast<int>(p) - static_cast<int>(q)) || r > std::min(static_cast<int>(p + q), 2*static_cast<int>(n_qubits) - static_cast<int>(p + q))) {
+    if (p>n_qubits || q>n_qubits || r>n_qubits || (p+q+r)%2 || p+q<r || p+r<q || q+r<p || p+q+r>2*n_qubits) {
         return gmnk;
     }
     std::vector<double> Nchoose = get_binoms(n_qubits);
-    double norm = 1.0 / (1 << n_qubits);
-    // The limits of the inner sums can be reduced, as j1 forces all possible values of j2 and j3 to stay within some bounds, with p, q, r fixed. Bug in tensor product constructor
-    for (int j3 = 0; j3 <= n_qubits; j3++) {
-        for (int j2 = 0; j2 <= n_qubits; j2++) {
-            for (int j1 = 0; j1 <= n_qubits; j1++) {
-                gmnk(j1, j2, j3) = norm * reduced_C3(n_qubits, p, q, r, j3, j2, j1) / (Nchoose[j1] * Nchoose[j2] * Nchoose[j3]);
-            }
-        }
-    }
+    double norm = std::ldexp(1.,-int(n_qubits));
+    const auto counts=gmnk_detail::mode_counts<double>(n_qubits,p,q,r);
+    for (int k=0; k<=n_qubits; ++k)
+        for (int j=0; j<=n_qubits; ++j)
+            for (int i=0; i<=n_qubits; ++i)
+                gmnk(i,j,k)=norm*counts(i,j,k)/(Nchoose[i]*Nchoose[j]*Nchoose[k]);
     return gmnk;
 }
 
 // Returns g_mnk(p,q,r) evaluated over all symmetric space, with p, q, r as parameters. If p, q, r are not valid weights, returns a zero tensor
 Eigen::Tensor<double, 3> get_gmnk(unsigned int const &n_qubits, unsigned int const &p, unsigned int const &q, unsigned int const &r) {
-    // Check if the parameters are valid weights
-    if (r < std::abs(static_cast<int>(p) - static_cast<int>(q)) || r > std::min(static_cast<int>(p + q), 2*static_cast<int>(n_qubits) - static_cast<int>(p + q))) {
-        return Eigen::Tensor<double, 3>(n_qubits + 1, n_qubits + 1, n_qubits + 1).setZero();
-    }
-    kravchuk_exp kravchuk_gmnk = get_kravchuk_gmnk(n_qubits, p, q, r);
-    return kravchuk_gmnk.as_binom_tensor();
+    if (n_qubits<=31)
+        return get_gmnk_exact(n_qubits,p,q,r).cast<double>();
+#ifdef __SIZEOF_INT128__
+    if (n_qubits<=63)
+        return get_gmnk_exact<__int128>(n_qubits,p,q,r).cast<double>();
+#endif
+    // Keep the floating-point interface available beyond the int64 range.
+    Eigen::Index d=Eigen::Index(n_qubits)+1;
+    Eigen::Tensor<double,3> source(d,d,d);
+    source.setZero();
+    if (p<=n_qubits && q<=n_qubits && r<=n_qubits) source(p,q,r)=1;
+    return gmnk_transform(source);
 }
 
 // Returns g_mnk(p,q,r) for (p,q,r) in all symmetric space, stored in the order p, q, r
@@ -498,4 +501,56 @@ void get_Kravchuk_expansion_Gfunc(const unsigned int &n_qubits, const unsigned i
     // symQ is zero for odd m + n + k and K_{N-a}(m) = (-1)^m K_a(m), so the terms (a, b, c) and (N-a, N-b, N-c) have the same coefficient and are equal inside the symmetric space. The factor of 2 accounts for the latter
     Kravchuk_exp = 2.0 * Nm * Nn * Nk * (linear + quadratic + cross + 1.0);
     Kravchuk_exp *= sym_space_mask(n_qubits);
+}
+Eigen::Tensor<double,3> gmnk_transform(const Eigen::Tensor<double,3>& input, bool normalize) {
+    const auto d=input.dimension(0);
+    if (d<1 || input.dimension(1)!=d || input.dimension(2)!=d)
+        throw std::invalid_argument("gmnk_transform requires a nonempty cubic tensor");
+    const int N=d-1;
+    Eigen::Tensor<double,3> work(d,d,d);
+    work.setZero();
+    // Occupations in order 00,01,10,11; omit the identity count in work.
+    const auto multiplicity=get_Rmnk(N);
+    sym_space_loop(N,[&](int m,int n,int k) {
+        int both=(m+n-k)/2;
+        work(n-both,m-both,both)=input(m,n,k)/std::sqrt(multiplicity(m,n,k));
+    });
+
+    // The two ordinary Walsh bits act on pairs (00,01),(10,11)
+    // and (00,10),(01,11). For each pair the two spectator counts
+    // determine the size of the normalized binary symmetric power.
+    Eigen::VectorXd line(d), transformed(d);
+    auto apply_pair=[&](int first,int second,int a,int b) {
+        std::array<int,4> counts{};
+        for (int total=0; total<=N; ++total) {
+            const auto U=normalized_kravchuk_table(total);
+            for (int fixed=0; fixed<=N-total; ++fixed) {
+                counts[a]=fixed;
+                counts[b]=N-total-fixed;
+                auto entry=[&](int j) -> double& {
+                    counts[first]=total-j;
+                    counts[second]=j;
+                    return work(counts[1],counts[2],counts[3]);
+                };
+                for (int j=0; j<=total; ++j) line[j]=entry(j);
+                transformed.head(total+1).noalias()=U*line.head(total+1);
+                for (int j=0; j<=total; ++j) entry(j)=transformed[j];
+            }
+        }
+    };
+    apply_pair(0,1,2,3);
+    apply_pair(2,3,0,1);
+    apply_pair(0,2,1,3);
+    apply_pair(1,3,0,2);
+
+    // Swapping 01 and 10 changes the ordinary dot product to the
+    // symplectic pairing. Undo the orbit normalization at the output.
+    Eigen::Tensor<double,3> out(d,d,d);
+    out.setZero();
+    sym_space_loop(N,[&](int m,int n,int k) {
+        int both=(m+n-k)/2;
+        double value=work(m-both,n-both,both)*std::sqrt(multiplicity(m,n,k));
+        out(m,n,k)=normalize ? value : std::ldexp(value,N);
+    });
+    return out;
 }
