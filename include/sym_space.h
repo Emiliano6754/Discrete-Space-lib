@@ -7,6 +7,8 @@
 #include<Eigen/Dense>
 #include<unsupported/Eigen/CXX11/Tensor>
 #include<kravchuk.h>
+#include "gmnk.h"
+#include <cmath>
 
 // Executes func(int m, int n, int k) over the whole valid triples (m, n, k) of the symmetric space
 template <typename Func>
@@ -34,7 +36,7 @@ unsigned int C3(const unsigned int &n_qubits, const int &h1, const int &h2, cons
 // Returns sum_h7 R_{h1h2h3}^{-1} C3(h). Checked for all possibilities with n_qubits = 3 and they are correctly generated. Could compare with a direct delta sum for bigger n_qubits
 double reduced_C3(const unsigned int &n_qubits, const int &h1, const int &h2, const int &h3, const int &h4, const int &h5, const int &h6);
 
-// Returns renormalized g_mnk(p,q,r) as a kravchuk_exp on m, n, k, with p, q, r as parameters. To get g_mnk, evaluate gmnk with binom_eval or output as tensor with as_binom_tensor. If p, q, r are not valid weights, returns a zero expansion
+// Returns renormalized g_mnk(p,q,r) as a kravchuk_exp on m, n, k, with p, q, r as parameters. To get g_mnk, evaluate gmnk with binom_eval or output as tensor with as_binom_tensor. If p, q, r are not valid weights, returns a zero expansion. Here g_mnk(p,q,r) sums (-1)^(alpha.eta + beta.gamma) over all alpha, beta with weights (m,n,k), for fixed gamma, eta with p = h(gamma) (Z weight), q = h(eta) (X weight) and r = h(gamma + eta)
 kravchuk_exp get_kravchuk_gmnk(unsigned int const &n_qubits, unsigned int const &p, unsigned int const &q, unsigned int const &r);
 
 // Returns g_mnk(p,q,r) evaluated over all symmetric space, with p, q, r as parameters. If p, q, r are not valid weights, returns a zero tensor
@@ -43,24 +45,23 @@ Eigen::Tensor<double, 3> get_gmnk(unsigned int const &n_qubits, unsigned int con
 // Returns g_mnk(p,q,r) for (p,q,r) in all symmetric space, stored in the order p, q, r. For values outside of the symmetric space, returns zero polynomials
 std::vector<kravchuk_exp> get_all_gmnk(unsigned int const &n_qubits);
 
-// Returns the symmetric Q function of a state given by its characteristic function, as an Eigen::Tensor
+// Returns a const reference to the cached output of get_all_gmnk. Recomputes the cache whenever n_qubits differs from the last input
+std::vector<kravchuk_exp> const& cached_all_gmnk(unsigned int const &n_qubits);
+
+// Returns the symmetric Q function of a state given by its characteristic function, as an Eigen::Tensor. characteristic(p, q, r) is the sum of the expected values of all Pauli strings with Z weight p, X weight q and r = h(gamma + eta), including their signs
 template<typename T>
-Eigen::Tensor<double, 3> characteristic_symQ(unsigned int const &n_qubits, unsigned int const &qubitstate_size, Eigen::Tensor<T, 3> &characteristic) {
-    constexpr double SQRT3 = 1.73205080756;
-    static std::vector<kravchuk_exp> gmnk = get_all_gmnk(n_qubits);
-    std::unique_ptr<double[]> sqrt3_buffer = std::make_unique<double[]>(n_qubits + 1);
-    double sqrt3_power = 1;
-    for (int j = 0; j <= n_qubits; j++) {
-        sqrt3_buffer[j] = sqrt3_power;
-        sqrt3_power /= SQRT3;
-    }
-    double norm = 1.0 / (1 << n_qubits);
-    kravchuk_exp exp_symQ(n_qubits);
-    // p is the last index so that it runs faster, for cache efficiency
-    sym_space_loop(n_qubits, [&](int const &r, int const &q, int const &p) {
-        exp_symQ.sum_mult(gmnk[p + (q + r * (n_qubits + 1)) * (n_qubits + 1)], norm * sqrt3_buffer[(p+q+r)/2] * characteristic(p, q, r));
+Eigen::Tensor<double, 3> characteristic_symQ(unsigned int const &n_qubits,
+        unsigned int const & /* qubitstate_size */, const Eigen::Tensor<T, 3> &characteristic) {
+    const Eigen::Index d=Eigen::Index(n_qubits)+1;
+    for (int axis=0; axis<3; ++axis)
+        if (characteristic.dimension(axis)!=d)
+            throw std::invalid_argument("characteristic must have shape (N+1)^3");
+    Eigen::Tensor<double,3> weighted(d,d,d);
+    weighted.setZero();
+    sym_space_loop(n_qubits,[&](int p,int q,int r) {
+        weighted(p,q,r)=characteristic(p,q,r)*std::pow(1/std::sqrt(3.),(p+q+r)/2);
     });
-    return exp_symQ.as_binom_tensor();
+    return gmnk_transform(weighted,true);
 }
 
 // Returns the P function of S•v evaluated in (m, n, k), assuming v is normalized
@@ -140,6 +141,14 @@ Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned i
 // Returns the symmetrized Q function for a given state (specified by its operational basis expansion)
 Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state);
 
+// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter
+Eigen::Tensor<double, 3> get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu);
+
+// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter. Stores it in symQ to avoid allocations, which must already have the right dimensions
+void get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu, Eigen::Tensor<double, 3> &symQ);
+
+// Returns the squared Hellinger distance between two non-negative symmetric functions, each normalized so that its sum over (m, n, k) is 1
+double hellinger_distance2(const Eigen::Tensor<double, 3> &f, const Eigen::Tensor<double, 3> &g);
 
 // Saves a symmetric function in data/file_path_name using a csv format
 template<typename T>

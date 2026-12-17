@@ -122,7 +122,7 @@ void print_augmented_matrix(const unsigned long long* augmented_matrix, const un
 
 // Calculates the inverse of matrix, where the binary decomposition of each element is taken as a row. Assumes both matrix and inverse_matrix hold space for N elements. Only works for up to 32 qubits. This can be seen in that it takes only unsigned ints, so that no error can happen. Augmented matrix may be changed to two separate matrices, for which more qubits can be added
 void GF2N_invert_matrix(const unsigned int* matrix, unsigned int* inverse_matrix, const unsigned int &N) {
-    unsigned long long* augmented_matrix = static_cast<unsigned long long*>( _malloca(N * sizeof(unsigned long long)) );
+    unsigned long long* augmented_matrix = static_cast<unsigned long long*>( __builtin_alloca(N * sizeof(unsigned long long)) );
     for (unsigned int j = 0; j < N; j++) {
         augmented_matrix[j] = (static_cast<unsigned long long>(matrix[j]) << N) | (1 << j);
     }

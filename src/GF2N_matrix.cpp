@@ -99,7 +99,7 @@ GF2N_matrix&& GF2N_matrix::set_coeffs(std::vector<unsigned int> &in_rows) && {
 // Returns the inverse of this matrix, by row-reduction. If this is not invertible, it is not a true inverse. This is not well behaved for non-square matrices, because of << rows_n
 GF2N_matrix GF2N_matrix::inverse() const {
     GF2N_matrix inverse(rows_n, columns_n, 0u);
-    unsigned long long* augmented_matrix = static_cast<unsigned long long*>( _malloca(rows_n * sizeof(unsigned long long)) );
+    unsigned long long* augmented_matrix = static_cast<unsigned long long*>( __builtin_alloca(rows_n * sizeof(unsigned long long)) );
     for (unsigned int j = 0; j < rows_n; j++) {
         augmented_matrix[j] = (static_cast<unsigned long long>(matrix_rows[j]) << rows_n) | (1 << j);
     }

@@ -31,7 +31,7 @@ bool check_j_vector_max(const unsigned int &n_qubits, const unsigned int &r, con
 // Loops over all sets of basis vector indices j_vector = (j_1, j_2, ..., j_r) from j_k = 1 to n_qubits for all k and evaluates operate_basis(j_vector) on each iteration
 template<typename LoopFunc>
 void nested_basis_loop(const unsigned int &n_qubits, const unsigned int &nested_loops, LoopFunc operate_basis) {
-    unsigned int* j_vector = static_cast<unsigned int*>(_malloca(nested_loops * sizeof(unsigned int)));
+    unsigned int* j_vector = static_cast<unsigned int*>(__builtin_alloca(nested_loops * sizeof(unsigned int)));
     
     // Initialize all js to 1
     for (int l = 0; l < nested_loops; l++) {

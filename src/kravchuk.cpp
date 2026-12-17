@@ -4,6 +4,82 @@
 #include<sym_space.h>
 #include<discrete_math.h>
 
+Eigen::MatrixXd normalized_kravchuk_table(unsigned N) {
+    Eigen::MatrixXd U(N+1,N+1);
+    long double seed=std::exp2(-0.5L*N);
+    for (unsigned x=0; x<=N/2; ++x) {
+        long double previous=0, current=seed;
+        for (unsigned j=0; j<=N/2; ++j) {
+            if (2*x==N && j%2) current=0;
+            if (2*j==N && x%2) current=0;
+            U(x,j)=current;
+            U(N-x,j)=(j%2 ? -current : current);
+            U(x,N-j)=(x%2 ? -current : current);
+            U(N-x,N-j)=((N-x+j)%2 ? -current : current);
+            if (j==N/2) break;
+            long double next=((N-2*x)*current-std::sqrt(1.L*j*(N-j+1))*previous)
+                             /std::sqrt(1.L*(j+1)*(N-j));
+            previous=current;
+            current=next;
+        }
+        seed*=std::sqrt(1.L*(N-x)/(x+1));
+    }
+    return U;
+}
+
+namespace {
+Eigen::VectorXd binomial_roots(int N) {
+    Eigen::VectorXd roots(N+1);
+    roots[0]=roots[N]=1;
+    for (int j=1; j<=N/2; ++j)
+        roots[j]=roots[N-j]=roots[j-1]*std::sqrt(double(N-j+1)/j);
+    return roots;
+}
+
+// Evaluate one row without forming monomial coefficients. For integer
+// grid points the upper half follows by degree reflection.
+Eigen::VectorXd ordinary_row(int N,int x) {
+    Eigen::VectorXd row(N+1);
+    row[0]=1;
+    int limit=(x>=0 && x<=N) ? N/2 : N;
+    for (int j=0; j<limit; ++j) {
+        double prior=j ? (N-j+1)*row[j-1] : 0;
+        row[j+1]=((N-2.*x)*row[j]-prior)/(j+1);
+    }
+    for (int j=limit+1; j<=N; ++j)
+        row[j]=(x%2 ? -1 : 1)*row[N-j];
+    return row;
+}
+}
+
+Eigen::Tensor<double,3> reconstruct_kravchuk(const Eigen::Tensor<double,3>& coefficients,
+                                             bool binomial_weight) {
+    Eigen::Tensor<double,3> result(coefficients.dimensions());
+    if (!coefficients.size()) return result;
+    Eigen::VectorXd current=Eigen::Map<const Eigen::VectorXd>(coefficients.data(),coefficients.size());
+    Eigen::VectorXd next(current.size());
+    Eigen::MatrixXd U;
+    Eigen::VectorXd roots;
+    // Each pass transforms the contiguous axis and moves it to the end.
+    for (int axis=0; axis<3; ++axis) {
+        const Eigen::Index d=coefficients.dimension(axis);
+        if (U.rows()!=d) {
+            U=normalized_kravchuk_table(d-1);
+            roots=binomial_roots(d-1);
+        }
+        Eigen::Map<Eigen::MatrixXd> lines(current.data(),d,current.size()/d);
+        Eigen::Map<Eigen::MatrixXd> out(next.data(),lines.cols(),d);
+        lines.array().colwise()*=roots.array();
+        out.noalias()=lines.transpose()*U.transpose();
+        Eigen::VectorXd scale=binomial_weight ? roots : roots.cwiseInverse().eval();
+        scale*=std::exp2(0.5*(d-1));
+        out.array().rowwise()*=scale.transpose().array();
+        current.swap(next);
+    }
+    std::copy_n(current.data(),current.size(),result.data());
+    return result;
+}
+
 // Builds a polynomial based on its coefficients
 polynomial::polynomial(unsigned int const &rank, std::vector<double> const &in_coeffs): n_rank(rank), coeffs(rank+1) {
     for (int j = 0; j <= rank; j++) {
@@ -12,11 +88,7 @@ polynomial::polynomial(unsigned int const &rank, std::vector<double> const &in_c
 }
 
 // Copy constructor
-polynomial::polynomial(polynomial const &other): n_rank(other.n_rank), coeffs(other.n_rank+1) {
-    for (int j = 0; j < n_rank; j++) {
-        coeffs[j] = other.coeffs[j];
-    }
-}
+polynomial::polynomial(polynomial const &other) = default;
 
 polynomial::polynomial(polynomial const &first, polynomial const &second, int const &N): n_rank(second.rank() + 1), coeffs(second.rank() + 2) {
     coeffs[0] = (N * second[0] - (N - static_cast<int>(n_rank) + 2) * first[0]) / static_cast<double>(n_rank);
@@ -70,7 +142,9 @@ polynomial get_next_Kravchuk(polynomial const &first, polynomial const &second, 
 
 //  Builds the next Kravchuk polynomial from their recurrence relations. Coefficients only
 std::vector<double> get_next_Kravchuk(std::vector<double> const &first, std::vector<double> const &second, unsigned int const &next_rank, unsigned int const &N) {
-    std::vector<double> coeffs(next_rank);
+    if (next_rank<2 || first.size()<next_rank-1 || second.size()<next_rank)
+        throw std::invalid_argument("Kravchuk recurrence requires both preceding coefficient vectors");
+    std::vector<double> coeffs(next_rank+1);
     coeffs[0] = (N * second[0] - (N - next_rank + 2) * first[0]) / static_cast<double>(next_rank);
     for (int j = 1; j <= next_rank-2; j++) {
         coeffs[j] = (N * second[j] - 2 * second[j-1] - (N - next_rank + 2) * first[j]) / static_cast<double>(next_rank);
@@ -82,32 +156,19 @@ std::vector<double> get_next_Kravchuk(std::vector<double> const &first, std::vec
 
 // Returns all Kravchuk polynomials from rank 0 to rank max_rank, with N fixed. Stores a cache of the last Kravchuk polynomials computed, so that no recomputation is needed when max_rank and N are repeated. If N changes, it recomputes the values, while if only max_rank changes, the vector is enlarged and computed as needed
 std::vector<polynomial> const& get_Kravchuk_pols(unsigned int const &max_rank, unsigned int const &N) {
-    static unsigned int current_rank = 0, current_N = 0;
-    static std::vector<polynomial> pols;
-
-    if (N != current_N) {
-        current_N = N;
+    static thread_local unsigned current_N=0;
+    static thread_local std::vector<polynomial> pols;
+    if (pols.empty() || N!=current_N) {
         pols.clear();
-        pols.reserve(max_rank + 1);
-        std::vector<double> first(max_rank + 1);
-        std::vector<double> second(max_rank + 1);
-        // Set all values to 0 first to avoid any possible issues
-        for (int j = 0; j <= max_rank; j++) {
-            first[j] = second[j] = 0;
-        }
-        first[0] = 1;
-        second[0] = N;
-        second[1] = -2;
-        pols.emplace_back(0, first);
-        pols.emplace_back(1, second);
-        current_rank = 1;
+        current_N=N;
+        pols.emplace_back(0,std::vector<double>{1});
     }
-    if (max_rank != current_rank) {
-        pols.reserve(max_rank + 1);
-        while (max_rank > current_rank) {
-            pols.emplace_back(pols[current_rank - 1], pols[current_rank], N);
-            current_rank++;
-        }
+    pols.reserve(max_rank+1);
+    if (max_rank>=1 && pols.size()==1)
+        pols.emplace_back(1,std::vector<double>{double(N),-2});
+    while (pols.size()<=max_rank) {
+        auto j=pols.size();
+        pols.emplace_back(pols[j-2],pols[j-1],N);
     }
     return pols;
 }
@@ -431,16 +492,15 @@ void const kravchuk_exp::print() const {
 
 // Returns this evaluated at (m,n,k)
 double kravchuk_exp::eval(int const &m, int const &n, int const &k) const {
-    std::vector<polynomial> const& kravchuks = get_Kravchuk_pols(n_qubits, n_qubits);
-    double res = 0;
-    for (int r = 0; r <= n_qubits; r++) {
-        for (int q = 0; q <= n_qubits; q++) {
-            for (int p = 0; p <= n_qubits; p++) {
-                res += coeffs(p, q, r) * kravchuks[p](m) * kravchuks[q](n) * kravchuks[r](k);
-            }
-        }
-    }
-    return res;
+    auto x=ordinary_row(n_qubits,m);
+    auto y=ordinary_row(n_qubits,n);
+    auto z=ordinary_row(n_qubits,k);
+    double result=0;
+    for (int r=0; r<=n_qubits; ++r)
+        for (int q=0; q<=n_qubits; ++q)
+            for (int p=0; p<=n_qubits; ++p)
+                result+=coeffs(p,q,r)*x[p]*y[q]*z[r];
+    return result;
 }
 
 // Returns this evaluated at (m,n,k), taking the Kravchuk polynomials as an input to avoid costly logic
@@ -458,9 +518,7 @@ double kravchuk_exp::eval(int const &m, int const &n, int const &k, std::vector<
 
 // Calculates this evaluated at (m,n,k), multiplied by Binom(N, m) * Binom(N, n) * Binom(N, k)
 double kravchuk_exp::binom_eval(int const &m, int const &n, int const &k) const {
-    std::vector<polynomial> const& kravchuks = get_Kravchuk_pols(n_qubits, n_qubits);
-    std::vector<double> const& binoms = cached_binoms(n_qubits);
-    return binoms[m] * binoms[n] * binoms[k] * eval(m, n, k, kravchuks);
+    return binom(n_qubits,m)*binom(n_qubits,n)*binom(n_qubits,k)*eval(m,n,k);
 }
 
 // Multiplies all coefficients of this by scalar
@@ -534,22 +592,16 @@ Eigen::Tensor<double, 3> const& kravchuk_exp::get_coeffs() const {
 
 // Returns this expansion as a tensor, evaluated over all symmetric space
 Eigen::Tensor<double, 3> kravchuk_exp::as_tensor() const {
-    Eigen::Tensor<double, 3> tensor(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    tensor.setZero();
-    sym_space_loop(n_qubits, [&] (int const &k, int const &n, int const &m) {
-        tensor(m, n, k) = eval(m, n, k);
-    });
-    return tensor;
+    Eigen::Tensor<double,3> values=reconstruct_kravchuk(coeffs,false);
+    values*=sym_space_mask(n_qubits);
+    return values;
 }
 
 // Returns this expansion as a tensor, evaluated over all symmetric space with leading binomials Binom(N, m) * Binom(N, n) * Binom(N, k)
 Eigen::Tensor<double, 3> kravchuk_exp::as_binom_tensor() const {
-    Eigen::Tensor<double, 3> tensor(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    tensor.setZero();
-    sym_space_loop(n_qubits, [&] (int const &k, int const &n, int const &m) {
-        tensor(m, n, k) = binom_eval(m, n, k);
-    });
-    return tensor;
+    Eigen::Tensor<double,3> values=reconstruct_kravchuk(coeffs,true);
+    values*=sym_space_mask(n_qubits);
+    return values;
 }
 
 // Move assignment operator

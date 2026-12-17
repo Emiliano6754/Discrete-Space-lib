@@ -7,6 +7,7 @@
 #include "omp.h"
 #include "sym_space.h"
 #include "Qfunc.h"
+#include "states.h"
 
 template <typename ThreadInitFunc, typename WorkFunc, typename CriticalFunc>
 static void for_all_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, ThreadInitFunc init_thread_vars, WorkFunc operate_symQ, CriticalFunc critical_func)
@@ -16,19 +17,11 @@ static void for_all_displaced_symQ(const unsigned int &n_qubits, const unsigned 
         auto thread_vars = init_thread_vars();
 
         Eigen::Tensor<double, 3> sym_Qfunc(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-        unsigned int alpha_p, beta_p;
 
         #pragma omp for collapse(2) nowait
         for (unsigned int mu = 0; mu < qubitstate_size; ++mu) {
             for (unsigned int nu = 0; nu < qubitstate_size; ++nu) {
-                sym_Qfunc.setZero();
-                for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-                    alpha_p = alpha ^ mu;
-                    for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-                        beta_p = beta ^ nu;
-                        sym_Qfunc(std::popcount(alpha_p), std::popcount(beta_p), std::popcount(alpha_p ^ beta_p)) += Qfunc(alpha, beta); // Should test if it is faster to make the sums in symQfunc or Qfunc
-                    }
-                }
+                get_displaced_symQ(n_qubits, qubitstate_size, Qfunc, mu, nu, sym_Qfunc);
                 operate_symQ(sym_Qfunc, thread_vars, mu, nu);
             }
         }
@@ -39,47 +32,24 @@ static void for_all_displaced_symQ(const unsigned int &n_qubits, const unsigned 
     }
 }
 
+// Loops over the symQ of H^gamma Z^mu X^nu |state> for all gamma, mu, nu. A Hadamard maps (X, Y, Z) to (Z, -Y, X), and because of the sign on Y it is not a relabelling of the discrete phase space of the Q function. Then, it must be applied to the state itself
 template <typename ThreadInitFunc, typename WorkFunc, typename CriticalFunc>
-static void for_all_lClifford_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, ThreadInitFunc init_thread_vars, WorkFunc operate_symQ, CriticalFunc critical_func)
+static void for_all_lClifford_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state, ThreadInitFunc init_thread_vars, WorkFunc operate_symQ, CriticalFunc critical_func)
 {
-    #pragma omp parallel
-    {
-        auto thread_vars = init_thread_vars();
-
-        Eigen::Tensor<double, 3> sym_Qfunc(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-        unsigned int alpha_p, beta_p;
-        unsigned int alpha_pp, beta_pp;
-
-        #pragma omp for collapse(3) nowait
-        for (unsigned int mu = 0; mu < qubitstate_size; ++mu) {
-            for (unsigned int nu = 0; nu < qubitstate_size; ++nu) {
-                for (unsigned int gamma = 0; gamma < qubitstate_size; gamma++) {
-                    sym_Qfunc.setZero();
-                    for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-                        alpha_p = alpha ^ mu;
-                        for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-                                beta_p = beta ^ nu;
-                                alpha_pp = alpha_p & (~gamma) | (beta_p & gamma); 
-                                beta_pp = beta_p & (~gamma) | (alpha_p & gamma); 
-                                // sym_Qfunc(std::popcount(alpha_pp), std::popcount(beta_pp), std::popcount(alpha_pp ^ beta_pp)) += Qfunc(alpha, beta); // Should test if it is faster to make the sums in symQfunc or Qfunc
-                                sym_Qfunc(std::popcount(alpha), std::popcount(beta), std::popcount(alpha ^ beta)) += Qfunc(alpha_pp, beta_pp);
-                            }
-                    }
-                    operate_symQ(sym_Qfunc, thread_vars, mu, nu, gamma);
-                }
-            }
-        }
-        #pragma omp critical
-        {
-            critical_func(thread_vars);
-        }
+    for (unsigned int gamma = 0; gamma < qubitstate_size; gamma++) {
+        const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, apply_hadamards(gamma, state));
+        for_all_displaced_symQ(n_qubits, qubitstate_size, Qfunc, init_thread_vars,
+        [&](const Eigen::Tensor<double, 3> &sym_Qfunc, auto &thread_vars, const unsigned int &mu_p, const unsigned int &nu_p) {
+            // H^gamma Z^mu X^nu = Z^mu_p X^nu_p H^gamma up to a phase, where mu_p, nu_p are mu, nu with the bits in gamma exchanged
+            operate_symQ(sym_Qfunc, thread_vars, (mu_p & ~gamma) | (nu_p & gamma), (nu_p & ~gamma) | (mu_p & gamma), gamma);
+        }, critical_func);
     }
 }
 
 // Maximizes the Hellinger distance of a Q function to its gaussian envelope and the Rmnk distribution, after displacements Z^mu X^nu. Returns both maximum distances, in the order {distance to G, distance to R}, together with the corresponding parameters of the optimizers in the order {mu, nu}, in the same order of distance to G then to R
 void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const Eigen::Tensor<double, 3> &symQ, double &max_distance_G, double &max_distance_R, std::tuple<unsigned int, unsigned int> &max_displacement_G, std::tuple<unsigned int, unsigned int> &max_displacement_R) {
     struct thread_variables {
-        Eigen::Tensor<double, 0> current_distance;
+        double current_distance;
         Eigen::Tensor<double, 3> Gfunc;
         double local_max_G = 0;
         double local_max_R = 0;
@@ -92,8 +62,6 @@ void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &q
     max_distance_G = 0;
     max_distance_R = 0;
 
-    double norm_const = qubitstate_size * std::sqrt(qubitstate_size);
-    
     for_all_displaced_symQ(n_qubits, qubitstate_size, Qfunc,
     [&]()->thread_variables {
         thread_variables vars;
@@ -105,16 +73,15 @@ void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &q
         // Calculate the new Gaussian envelope G
         get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc, thread_variables.Gfunc);
         // Calculate distance to G
-        thread_variables.current_distance = (thread_variables.Gfunc * sym_Qfunc).sqrt().sum();
-        if ( 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) ) > thread_variables.local_max_G) {
-            thread_variables.local_max_G = 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, thread_variables.Gfunc);
+        if ( thread_variables.current_distance > thread_variables.local_max_G) {
+            thread_variables.local_max_G = thread_variables.current_distance;
             thread_variables.local_max_G_displacement = {mu, nu};
         }
         // Calculate distance to R
-        thread_variables.current_distance = (Rmnk * sym_Qfunc).sqrt().sum();
-        // The actual identity Q function is given by Rmnk/2^N, thus divide the distance by an extra 2^N/2
-        if ( 1.0 - ( thread_variables.current_distance(0) / norm_const ) > thread_variables.local_max_R) {
-            thread_variables.local_max_R = 1.0 - ( thread_variables.current_distance(0) / norm_const );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, Rmnk);
+        if ( thread_variables.current_distance > thread_variables.local_max_R) {
+            thread_variables.local_max_R = thread_variables.current_distance;
             thread_variables.local_max_R_displacement = {mu, nu};
         }
     },
@@ -131,10 +98,10 @@ void max_displaced_distances(const unsigned int &n_qubits, const unsigned int &q
     });
 }
 
-// Maximizes the Hellinger distance of a Q function to its gaussian envelope and the Rmnk distribution, after displacements and Hadamard gates H^gamma Z^mu X^nu (it is assumed that the displacement is applied first). Returns both maximum distances, in the order {distance to G, distance to R}, together with the corresponding parameters of the optimizers in the order {mu, nu, gamma}, in the same order of distance to G then to R
-void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const Eigen::Tensor<double, 3> &symQ, double &max_distance_G, double &max_distance_R, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_G, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_R) {
+// Maximizes the Hellinger distance of the Q function of state to its gaussian envelope and the Rmnk distribution, after displacements and Hadamard gates H^gamma Z^mu X^nu (it is assumed that the displacement is applied first). Returns both maximum distances, in the order {distance to G, distance to R}, together with the corresponding parameters of the optimizers in the order {mu, nu, gamma}, in the same order of distance to G then to R
+void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state, double &max_distance_G, double &max_distance_R, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_G, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_R) {
     struct thread_variables {
-        Eigen::Tensor<double, 0> current_distance;
+        double current_distance;
         Eigen::Tensor<double, 3> Gfunc;
         double local_max_G = 0;
         double local_max_R = 0;
@@ -147,9 +114,7 @@ void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &q
     max_distance_G = 0;
     max_distance_R = 0;
 
-    double norm_const = qubitstate_size * std::sqrt(qubitstate_size);
-    
-    for_all_lClifford_symQ(n_qubits, qubitstate_size, Qfunc,
+    for_all_lClifford_symQ(n_qubits, qubitstate_size, state,
     [&]()->thread_variables {
         thread_variables vars;
         vars.Gfunc = Eigen::Tensor<double, 3>(n_qubits + 1, n_qubits + 1, n_qubits + 1);
@@ -160,16 +125,15 @@ void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &q
         // Calculate the new Gaussian envelope G
         get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc, thread_variables.Gfunc);
         // Calculate distance to G
-        thread_variables.current_distance = (thread_variables.Gfunc * sym_Qfunc).sqrt().sum();
-        if ( 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) ) > thread_variables.local_max_G) {
-            thread_variables.local_max_G = 1.0 - ( thread_variables.current_distance(0) / static_cast<double>(qubitstate_size) );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, thread_variables.Gfunc);
+        if ( thread_variables.current_distance > thread_variables.local_max_G) {
+            thread_variables.local_max_G = thread_variables.current_distance;
             thread_variables.local_max_G_Clifford = {mu, nu, gamma};
         }
         // Calculate distance to R
-        thread_variables.current_distance = (Rmnk * sym_Qfunc).sqrt().sum();
-        // The actual identity Q function is given by Rmnk/2^N, thus divide the distance by an extra 2^N/2
-        if ( 1.0 - ( thread_variables.current_distance(0) / norm_const ) > thread_variables.local_max_R) {
-            thread_variables.local_max_R = 1.0 - ( thread_variables.current_distance(0) / norm_const );
+        thread_variables.current_distance = hellinger_distance2(sym_Qfunc, Rmnk);
+        if ( thread_variables.current_distance > thread_variables.local_max_R) {
+            thread_variables.local_max_R = thread_variables.current_distance;
             thread_variables.local_max_R_Clifford = {mu, nu, gamma};
         }
     },
@@ -188,18 +152,14 @@ void max_lClifford_distances(const unsigned int &n_qubits, const unsigned int &q
 
 // Maximizes the Hellinger distance of the Q function of state to its gaussian envelope and the Rmnk distribution, after displacements and Hadamard gates H^gamma Z^mu X^nu (it is assumed that the displacement is applied first). Returns both maximum distances, in the order {distance to G, distance to R}, together with the corresponding parameters of the optimizers in the order {mu, nu, gamma}, in the same order of distance to G then to R. Assumes the entire state has no imaginary parts
 void max_state_lClifford_distances(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXd &state, double &max_distance_G, double &max_distance_R, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_G, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_R, const std::string &filename) {
-    const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-    const Eigen::Tensor<double, 3> symQ = get_symQ(n_qubits, qubitstate_size, Qfunc);
-    save_symQfunc(symQ, filename);
-    max_lClifford_distances(n_qubits, qubitstate_size, Qfunc, symQ, max_distance_G, max_distance_R, max_Clifford_G, max_Clifford_R);
+    save_symQfunc(get_symQ(n_qubits, qubitstate_size, state), filename);
+    max_lClifford_distances(n_qubits, qubitstate_size, state.cast<std::complex<double>>(), max_distance_G, max_distance_R, max_Clifford_G, max_Clifford_R);
 }
 
 // Maximizes the Hellinger distance of the Q function of state to its gaussian envelope and the Rmnk distribution, after displacements and Hadamard gates H^gamma Z^mu X^nu (it is assumed that the displacement is applied first). Returns both maximum distances, in the order {distance to G, distance to R}, together with the corresponding parameters of the optimizers in the order {mu, nu, gamma}, in the same order of distance to G then to R
 void max_state_lClifford_distances(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state, double &max_distance_G, double &max_distance_R, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_G, std::tuple<unsigned int, unsigned int, unsigned int> &max_Clifford_R, const std::string &filename) {
-    const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-    const Eigen::Tensor<double, 3> symQ = get_symQ(n_qubits, qubitstate_size, Qfunc);
-    save_symQfunc(symQ, filename);
-    max_lClifford_distances(n_qubits, qubitstate_size, Qfunc, symQ, max_distance_G, max_distance_R, max_Clifford_G, max_Clifford_R);
+    save_symQfunc(get_symQ(n_qubits, qubitstate_size, state), filename);
+    max_lClifford_distances(n_qubits, qubitstate_size, state, max_distance_G, max_distance_R, max_Clifford_G, max_Clifford_R);
 }
 
 

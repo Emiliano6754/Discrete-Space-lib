@@ -5,6 +5,15 @@
 #include<memory>
 #include<unsupported/Eigen/CXX11/Tensor>
 
+// U(x,j) = sqrt(binomial(N,x) / (2^N binomial(N,j))) K_j(x).
+Eigen::MatrixXd normalized_kravchuk_table(unsigned N);
+
+// Ordinary generating-function coefficients on a rectangular Cartesian grid.
+// Each dimension is N_axis+1. The optional binomial weight multiplies the
+// output by the three coordinate binomials, as in as_binom_tensor().
+Eigen::Tensor<double,3> reconstruct_kravchuk(const Eigen::Tensor<double,3>& coefficients,
+                                             bool binomial_weight=false);
+
 class polynomial{
 public:
     // Builds a polynomial based on its coefficients
@@ -28,6 +37,8 @@ private:
 
 //  Builds the next Kravchuk polynomial from their recurrence relations
 polynomial get_next_Kravchuk(polynomial const &first, polynomial const &second, unsigned int const &N);
+std::vector<double> get_next_Kravchuk(const std::vector<double>& first, const std::vector<double>& second,
+                                      const unsigned int& next_rank, const unsigned int& N);
 
 // Returns all Kravchuk polynomials from rank 0 to rank max_rank, with N fixed. Stores a cache of the last Kravchuk polynomials computed, so that no recomputation is needed when max_rank and N are repeated. If N changes, it recomputes the values, while if only max_rank changes, the vector is resized and computed as needed
 std::vector<polynomial> const& get_Kravchuk_pols(unsigned int const &max_rank, unsigned int const &N);
@@ -82,7 +93,7 @@ private:
     std::unique_ptr<double[]> coeffs;
 };
 
-// Stores the Kravchuk expansion of a function on symmetric space, with useful methods to perform arithmetic with more symmetric functions and to evaluate over symmetric space. It uses an external cache of Kravchuk polynomials and binomials that can only store a particular set, with n_qubits fixed. Then, for optimal results kravchuk_exp must be used with a mostly constant set of n_qubits. If parallelization is necessary, it should be executed along sets of fixed n_qubits expansions to avoid expensive recomputations
+// Ordinary Kravchuk coefficients. Tensor methods zero invalid weight triples.
 class kravchuk_exp{
 public:
     // Build a kravchuk expansion for a symmetric function of n_qubits, with all coefficients set to zero
