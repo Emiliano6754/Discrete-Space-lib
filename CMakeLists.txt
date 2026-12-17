@@ -8,6 +8,7 @@ option(DS_NATIVE      "Compile with -march=native (must match between the librar
 option(DS_FAST_MATH   "Compile the library and apps with -ffast-math (tests are always compiled without it, so NaN checks keep working)" ON)
 option(DS_BUILD_APPS  "Build the executables in apps/" ON)
 option(DS_BUILD_TESTS "Build the tests in tests/" ON)
+option(DS_WITH_VIZ    "Build the VTK visualization components (disabled automatically if VTK is not found)" ON)
 
 set(DS_EIGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../lib/eigen" CACHE PATH
     "Eigen source tree. If it does not exist, a system Eigen3 is used instead")
@@ -89,6 +90,39 @@ set_source_files_properties(src/GF2N.cpp PROPERTIES COMPILE_OPTIONS -mavx2)
 add_library(DiscreteSpace::discrete_space ALIAS discrete_space)
 
 # ---------------------------------------------------------------------------
+# Visualization (VTK)
+# ---------------------------------------------------------------------------
+set(DS_VTK_COMPONENTS
+    CommonCore CommonDataModel
+    FiltersSources
+    RenderingCore RenderingOpenGL2 RenderingFreeType RenderingAnnotation
+    InteractionStyle
+    IOImage IOFFMPEG)
+
+set(DS_HAVE_VIZ OFF)
+if(DS_WITH_VIZ)
+    # Some VTK packages (e.g. Arch) always define VTK::mpi, whose link interface needs MPI::MPI_C
+    # to exist even when no MPI module is requested. Finding MPI first is harmless elsewhere
+    # (FindMPI's C component needs the C language enabled)
+    enable_language(C)
+    find_package(MPI QUIET COMPONENTS C)
+    find_package(VTK QUIET COMPONENTS ${DS_VTK_COMPONENTS})
+    if(VTK_FOUND)
+        set(DS_HAVE_VIZ ON)
+        message(STATUS "VTK ${VTK_VERSION} found: visualization enabled")
+
+        # Plots of functions on the symmetric space. VTK stays private: the public headers
+        # (sym_plot.h, sym_plot_styles.h) hold no VTK types
+        add_library(discrete_space_viz STATIC src/sym_plot.cpp)
+        target_link_libraries(discrete_space_viz PUBLIC discrete_space PRIVATE ${VTK_LIBRARIES})
+        vtk_module_autoinit(TARGETS discrete_space_viz MODULES ${VTK_LIBRARIES})
+        add_library(DiscreteSpace::discrete_space_viz ALIAS discrete_space_viz)
+    else()
+        message(WARNING "VTK not found: visualization disabled (set VTK_DIR or pass -DDS_WITH_VIZ=OFF to silence)")
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
 # Apps
 # ---------------------------------------------------------------------------
 if(DS_BUILD_APPS)
@@ -118,4 +152,16 @@ if(DS_BUILD_TESTS)
         add_test(NAME ${t} COMMAND ${t} WORKING_DIRECTORY "${DS_TEST_WORKING_DIR}")
     endforeach()
 
+    if(DS_HAVE_VIZ)
+        add_executable(test_vtk_offscreen tests/test_vtk_offscreen.cpp)
+        target_link_libraries(test_vtk_offscreen PRIVATE discrete_space ${VTK_LIBRARIES})
+        vtk_module_autoinit(TARGETS test_vtk_offscreen MODULES ${VTK_LIBRARIES})
+        add_test(NAME test_vtk_offscreen
+                 COMMAND test_vtk_offscreen 40 "${CMAKE_CURRENT_BINARY_DIR}/test_vtk_offscreen.png")
+
+        add_executable(test_sym_plot tests/test_sym_plot.cpp)
+        target_link_libraries(test_sym_plot PRIVATE discrete_space_viz ${VTK_LIBRARIES})
+        vtk_module_autoinit(TARGETS test_sym_plot MODULES ${VTK_LIBRARIES})
+        add_test(NAME test_sym_plot COMMAND test_sym_plot "${CMAKE_CURRENT_BINARY_DIR}/plots")
+    endif()
 endif()
