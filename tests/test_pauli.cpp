@@ -1,6 +1,5 @@
 // Checks the operators in Pauli.h against their definitions, and their averages against the P functions in sym_space.h.
-// From DiscreteSpace/, after running build.sh (-march=native must match the library):
-//   g++ -I ../lib/eigen -Iinclude -O2 -march=native -fopenmp -std=c++23 tests/test_pauli.cpp build/libdiscrete_space.a -o build/test_pauli.o && ./build/test_pauli.o
+// Build and run with CMake from DiscreteSpace/: cmake -S . -B build && cmake --build build && (cd build && ctest -R test_pauli --output-on-failure)
 #include<cmath>
 #include<complex>
 #include<cstdio>

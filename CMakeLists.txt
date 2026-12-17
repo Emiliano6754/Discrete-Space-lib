@@ -1,0 +1,119 @@
+cmake_minimum_required(VERSION 3.24)
+project(DiscreteSpace LANGUAGES CXX)
+
+# ---------------------------------------------------------------------------
+# Options
+# ---------------------------------------------------------------------------
+option(DS_NATIVE      "Compile with -march=native (must match between the library and anything linking it, since it sets Eigen's alignment)" ON)
+option(DS_FAST_MATH   "Compile the library and apps with -ffast-math (tests are always compiled without it, so NaN checks keep working)" ON)
+option(DS_BUILD_APPS  "Build the executables in apps/" ON)
+option(DS_BUILD_TESTS "Build the tests in tests/" ON)
+
+set(DS_EIGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../lib/eigen" CACHE PATH
+    "Eigen source tree. If it does not exist, a system Eigen3 is used instead")
+# TEMPORARY: the tests and apps still resolve data/ and ../lib/nauty relative to the current
+# directory, so ctest runs them from the old StabilizerStates folder until those paths are fixed
+set(DS_TEST_WORKING_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../StabilizerStates" CACHE PATH
+    "Working directory used by ctest")
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# Keep assert() active in every build type, as in the old build scripts: test_kravchuk checks
+# everything through assert() and gmnk.h uses it for argument checks
+foreach(cfg RELEASE RELWITHDEBINFO MINSIZEREL)
+    string(REPLACE "-DNDEBUG" "" CMAKE_CXX_FLAGS_${cfg} "${CMAKE_CXX_FLAGS_${cfg}}")
+endforeach()
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# ---------------------------------------------------------------------------
+# Dependencies
+# ---------------------------------------------------------------------------
+find_package(OpenMP REQUIRED)
+find_package(Threads REQUIRED)
+
+if(EXISTS "${DS_EIGEN_DIR}/Eigen/Core")
+    add_library(ds_eigen INTERFACE)
+    target_include_directories(ds_eigen SYSTEM INTERFACE "${DS_EIGEN_DIR}")
+    message(STATUS "Using Eigen from ${DS_EIGEN_DIR}")
+else()
+    find_package(Eigen3 REQUIRED NO_MODULE)
+    add_library(ds_eigen INTERFACE)
+    target_link_libraries(ds_eigen INTERFACE Eigen3::Eigen)
+    message(STATUS "Using system Eigen3 ${Eigen3_VERSION}")
+endif()
+
+# Flags shared by everything that touches Eigen types across the library boundary
+add_library(ds_flags INTERFACE)
+if(DS_NATIVE)
+    target_compile_options(ds_flags INTERFACE -march=native)
+endif()
+
+# -ffast-math, applied privately to the library and apps only
+add_library(ds_fast_math INTERFACE)
+if(DS_FAST_MATH)
+    target_compile_options(ds_fast_math INTERFACE -ffast-math)
+endif()
+
+# ---------------------------------------------------------------------------
+# Core library
+# ---------------------------------------------------------------------------
+add_library(discrete_space STATIC
+    src/discrete_math.cpp
+    src/GF2N.cpp
+    src/GF2N_matrix.cpp
+    src/sym_space.cpp
+    src/Qfunc.cpp
+    src/displaced_Qfunc.cpp
+    src/states.cpp
+    src/kravchuk.cpp
+    src/Pauli.cpp
+    src/star_product.cpp
+    # Formerly StabilizerStates
+    src/graph.cpp
+    src/graph_state.cpp
+    src/graph_generator.cpp
+)
+target_include_directories(discrete_space PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(discrete_space
+    PUBLIC ds_eigen ds_flags OpenMP::OpenMP_CXX Threads::Threads
+    PRIVATE ds_fast_math)
+# GF2N uses AVX2 intrinsics explicitly (redundant with -march=native on AVX2 machines)
+set_source_files_properties(src/GF2N.cpp PROPERTIES COMPILE_OPTIONS -mavx2)
+add_library(DiscreteSpace::discrete_space ALIAS discrete_space)
+
+# ---------------------------------------------------------------------------
+# Apps
+# ---------------------------------------------------------------------------
+if(DS_BUILD_APPS)
+    foreach(app compute relevant_states)
+        add_executable(${app} apps/${app}.cpp)
+        target_link_libraries(${app} PRIVATE discrete_space ds_fast_math)
+    endforeach()
+endif()
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+if(DS_BUILD_TESTS)
+    enable_testing()
+    set(DS_TESTS
+        test_distances
+        test_kravchuk
+        test_pauli
+        test_pauli_projection
+        test_star_product
+        test_graph_states
+        test_graph_generator)
+    foreach(t ${DS_TESTS})
+        add_executable(${t} tests/${t}.cpp)
+        target_link_libraries(${t} PRIVATE discrete_space)
+        add_test(NAME ${t} COMMAND ${t} WORKING_DIRECTORY "${DS_TEST_WORKING_DIR}")
+    endforeach()
+
+endif()

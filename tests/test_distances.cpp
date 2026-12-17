@@ -1,6 +1,5 @@
 // Checks the Q function -> symmetrized Q -> G -> Hellinger distance chain, g_mnk and the maximization over H^gamma Z^mu X^nu against their definitions.
-// From DiscreteSpace/, after running build.sh (-march=native must match the library, since it sets the memory alignment Eigen uses):
-//   g++ -I ../lib/eigen -Iinclude -O2 -march=native -fopenmp -std=c++23 tests/test_distances.cpp build/libdiscrete_space.a -o build/test_distances.o && ./build/test_distances.o
+// Build and run with CMake from DiscreteSpace/: cmake -S . -B build && cmake --build build && (cd build && ctest -R test_distances --output-on-failure)
 #include<algorithm>
 #include<bit>
 #include<cmath>

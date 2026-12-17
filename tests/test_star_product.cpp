@@ -1,4 +1,4 @@
-// From DiscreteSpace: c++ -O2 -march=native -fopenmp -std=c++23 -I../lib/eigen -Iinclude tests/test_star_product.cpp build/libdiscrete_space.a -o /tmp/test_star && /tmp/test_star
+// Build and run with CMake from DiscreteSpace/: cmake -S . -B build && cmake --build build && (cd build && ctest -R test_star_product --output-on-failure)
 #include "star_product.h"
 #include <Eigen/Dense>
 #include <algorithm>
