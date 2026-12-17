@@ -132,6 +132,12 @@ if(DS_BUILD_APPS)
         add_executable(${app} apps/${app}.cpp)
         target_link_libraries(${app} PRIVATE discrete_space ds_fast_math)
     endforeach()
+    if(DS_HAVE_VIZ)
+        add_executable(twisting_animation apps/twisting_animation.cpp)
+        target_link_libraries(twisting_animation PRIVATE discrete_space_viz)
+        add_executable(compare_twisting apps/compare_twisting.cpp)
+        target_link_libraries(compare_twisting PRIVATE discrete_space_viz)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -146,6 +152,7 @@ if(DS_BUILD_TESTS)
         test_pauli_projection
         test_star_product
         test_sym_Q_product
+        test_sym_dynamics
         test_sym_function
         test_graph_states
         test_graph_generator)
