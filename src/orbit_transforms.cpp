@@ -85,58 +85,68 @@ int orbit_tensor_qubits(std::array<Eigen::Index, 3> const &dims) {
 
 namespace {
 
-template<class Scalar>
-Eigen::Tensor<Scalar, 3> rescale(const Eigen::Tensor<Scalar, 3> &in, double exponent) {
-    const int N = orbit_tensor_qubits(in.dimensions());
-    using Real = typename RealOf<Scalar>::type;
-    Eigen::Tensor<Scalar, 3> out(in.dimensions());
-    out.setZero();
-    sym_space_loop(N, [&](int m, int n, int k) {
-        const long double root = orbit_sqrt_multiplicity(N, orbit_counts(N, m, n, k));
-        // exponent is -1, -1/2, 0, 1/2 or 1
-        long double factor = 1;
-        if (exponent == 0.5) factor = root;
-        else if (exponent == -0.5) factor = 1.0L / root;
-        else if (exponent == 1) factor = root * root;
-        else if (exponent == -1) factor = 1.0L / (root * root);
-        out(m, n, k) = in(m, n, k) * Real(factor);
-    });
-    return out;
+// Multiplies by M^exponent (exponent -1, -1/2, 0, 1/2 or 1), with the factor formed in long double from
+// the layout's sqrt(M) and rounded once to the working precision
+template<class T>
+SymFunction<T> rescale(SymFunction<T> f, double exponent) {
+    using Real = typename RealOf<T>::type;
+    if (exponent == 0) return f;
+    auto const &root = f.layout().sqrt_multiplicities();
+    const std::size_t n_points = f.size();
+    for (std::size_t i = 0; i < n_points; ++i) {
+        long double factor = root[i];
+        if (exponent == -0.5) factor = 1.0L / factor;
+        else if (exponent == 1) factor = factor * factor;
+        else if (exponent == -1) factor = 1.0L / (factor * factor);
+        f[i] *= Real(factor);
+    }
+    return f;
 }
 
 } // namespace
 
-OrbitTensor scale_orbits(const OrbitTensor &raw, OrbitScaling scaling) {
+template<class T>
+SymFunction<T> scale_orbits(const SymFunction<T> &raw, OrbitScaling scaling) {
     return rescale(raw, -scaling_exponent(scaling));
 }
 
-OrbitTensor unscale_orbits(const OrbitTensor &scaled, OrbitScaling scaling) {
+template<class T>
+SymFunction<T> unscale_orbits(const SymFunction<T> &scaled, OrbitScaling scaling) {
     return rescale(scaled, scaling_exponent(scaling));
+}
+
+OrbitTensor scale_orbits(const OrbitTensor &raw, OrbitScaling scaling) {
+    return scale_orbits(SymFunction<std::complex<double>>::from_cube(raw), scaling).to_cube();
+}
+
+OrbitTensor unscale_orbits(const OrbitTensor &scaled, OrbitScaling scaling) {
+    return unscale_orbits(SymFunction<std::complex<double>>::from_cube(scaled), scaling).to_cube();
 }
 
 template<std::floating_point Real>
 Eigen::Tensor<Real, 3> scale_orbits(const Eigen::Tensor<Real, 3> &raw, OrbitScaling scaling) {
-    return rescale(raw, -scaling_exponent(scaling));
+    return scale_orbits(SymFunction<Real>::from_cube(raw), scaling).to_cube();
 }
 
 template<std::floating_point Real>
 Eigen::Tensor<Real, 3> unscale_orbits(const Eigen::Tensor<Real, 3> &scaled, OrbitScaling scaling) {
-    return rescale(scaled, scaling_exponent(scaling));
+    return unscale_orbits(SymFunction<Real>::from_cube(scaled), scaling).to_cube();
 }
 
 // ---------------------------------------------------------------------------
 // Collective actions
 // ---------------------------------------------------------------------------
 
-OrbitTensor collective_action(const OrbitTensor &in, const Eigen::Matrix4cd &E, OrbitScaling scaling) {
-    const int N = orbit_tensor_qubits(in.dimensions());
+SymFunction<std::complex<double>> collective_action(const SymFunction<std::complex<double>> &in, const Eigen::Matrix4cd &E,
+                                                    OrbitScaling scaling) {
     const double gamma = scaling_exponent(scaling);
-    OrbitTensor out(in.dimensions());
-    out.setZero();
-    sym_space_loop(N, [&](int m, int n, int k) {
-        const auto r = orbit_counts(N, m, n, k);
-        const std::complex<double> value = in(m, n, k);
-        if (value == std::complex<double>{}) return;
+    SymSpaceLayout const &layout = in.layout();
+    SymFunction<std::complex<double>> out(in.layout_ptr(), SymFunction<std::complex<double>>::Values::Zero(in.size()));
+    const std::size_t n_points = in.size();
+    for (std::size_t i = 0; i < n_points; ++i) {
+        const std::complex<double> value = in[i];
+        if (value == std::complex<double>{}) continue;
+        const OrbitCounts r = layout.counts(i);
         for (int b = 0; b < 4; ++b) {
             if (!r[b]) continue;
             for (int a = 0; a < 4; ++a) {
@@ -151,12 +161,15 @@ OrbitTensor collective_action(const OrbitTensor &in, const Eigen::Matrix4cd &E, 
                 OrbitCounts target = r;
                 --target[b];
                 ++target[a];
-                const auto [m2, n2, k2] = orbit_grid_index(target);
-                out(m2, n2, k2) += E(a, b) * weight * value;
+                out[layout.index(target)] += E(a, b) * weight * value;
             }
         }
-    });
+    }
     return out;
+}
+
+OrbitTensor collective_action(const OrbitTensor &in, const Eigen::Matrix4cd &E, OrbitScaling scaling) {
+    return collective_action(SymFunction<std::complex<double>>::from_cube(in), E, scaling).to_cube();
 }
 
 Eigen::Matrix4cd pauli_left_multiplication(int axis) {
@@ -224,23 +237,13 @@ std::vector<std::vector<Real>> const& kravchuk_tables(int N) {
     return tables;
 }
 
-// Column-major offset of a grid index, as Eigen tensors store it
-struct Cube {
-    int N;
-    std::ptrdiff_t d;
-    explicit Cube(int N) : N(N), d(N + 1) {}
-    std::ptrdiff_t operator()(int m, int n, int k) const { return m + d * (n + d * k); }
-    std::ptrdiff_t operator()(OrbitCounts const &c) const { return (*this)(c[2] + c[3], c[1] + c[3], c[1] + c[2]); }
-};
-
 // Applies the row-major tables (indexed by the count of second) to the letter pair (first, second)
-template<class S, class T>
-void pair_kernel(S *a, int N, std::vector<std::vector<T>> const &U, int first, int second) {
+template<class S, class T, class Index>
+void pair_kernel(S *a, int N, Index const &index, std::vector<std::vector<T>> const &U, int first, int second) {
     if (first == second || first < 0 || first > 3 || second < 0 || second > 3)
         throw std::invalid_argument("letter pair must be two different letters 0..3");
     int spectators[2], n_spect = 0;
     for (int l = 0; l < 4; ++l) if (l != first && l != second) spectators[n_spect++] = l;
-    const Cube cube(N);
     std::vector<S> line(N + 1), out(N + 1);
     for (int x = 0; x <= N; ++x) {
         for (int y = 0; x + y <= N; ++y) {
@@ -248,14 +251,14 @@ void pair_kernel(S *a, int N, std::vector<std::vector<T>> const &U, int first, i
             OrbitCounts s{};
             s[spectators[0]] = x;
             s[spectators[1]] = y;
-            for (int j = 0; j <= total; ++j) { s[first] = total - j; s[second] = j; line[j] = a[cube(s)]; }
+            for (int j = 0; j <= total; ++j) { s[first] = total - j; s[second] = j; line[j] = a[index(s)]; }
             T const *u = U[total].data();
             for (int i = 0; i <= total; ++i) {
                 S acc = 0;
                 for (int j = 0; j <= total; ++j) acc += u[std::size_t(i) * (total + 1) + j] * line[j];
                 out[i] = acc;
             }
-            for (int i = 0; i <= total; ++i) { s[first] = total - i; s[second] = i; a[cube(s)] = out[i]; }
+            for (int i = 0; i <= total; ++i) { s[first] = total - i; s[second] = i; a[index(s)] = out[i]; }
         }
     }
 }
@@ -306,16 +309,32 @@ letter_pair_symmetric_powers(const Eigen::Matrix<Scalar, 2, 2> &M, int max_total
 }
 
 template<class Scalar>
+void apply_letter_pair_transform(SymFunction<Scalar> &orbits, int first, int second, const Eigen::Matrix<Scalar, 2, 2> &M) {
+    SymSpaceLayout const &layout = orbits.layout();
+    pair_kernel(orbits.data(), layout.n_qubits(), [&](OrbitCounts const &c) { return layout.index(c); },
+                symmetric_power_tables(M, layout.n_qubits()), first, second);
+}
+
+template<class Scalar>
+void apply_letter_pair_hadamard(SymFunction<Scalar> &orbits, int first, int second) {
+    using Real = typename RealOf<Scalar>::type;
+    SymSpaceLayout const &layout = orbits.layout();
+    pair_kernel(orbits.data(), layout.n_qubits(), [&](OrbitCounts const &c) { return layout.index(c); },
+                kravchuk_tables<Real>(layout.n_qubits()), first, second);
+}
+
+template<class Scalar>
 void apply_letter_pair_transform(Eigen::Tensor<Scalar, 3> &orbits, int first, int second, const Eigen::Matrix<Scalar, 2, 2> &M) {
-    const int N = orbit_tensor_qubits(orbits.dimensions());
-    pair_kernel(orbits.data(), N, symmetric_power_tables(M, N), first, second);
+    auto compact = SymFunction<Scalar>::from_cube(orbits);
+    apply_letter_pair_transform(compact, first, second, M);
+    orbits = compact.to_cube();
 }
 
 template<class Scalar>
 void apply_letter_pair_hadamard(Eigen::Tensor<Scalar, 3> &orbits, int first, int second) {
-    const int N = orbit_tensor_qubits(orbits.dimensions());
-    using Real = typename RealOf<Scalar>::type;
-    pair_kernel(orbits.data(), N, kravchuk_tables<Real>(N), first, second);
+    auto compact = SymFunction<Scalar>::from_cube(orbits);
+    apply_letter_pair_hadamard(compact, first, second);
+    orbits = compact.to_cube();
 }
 
 // Instantiations
@@ -328,7 +347,11 @@ template Eigen::Tensor<long double, 3> unscale_orbits<long double>(const Eigen::
     template std::vector<Eigen::Matrix<S, Eigen::Dynamic, Eigen::Dynamic>>                                           \
         letter_pair_symmetric_powers<S>(const Eigen::Matrix<S, 2, 2> &, int);                                        \
     template void apply_letter_pair_transform<S>(Eigen::Tensor<S, 3> &, int, int, const Eigen::Matrix<S, 2, 2> &);  \
-    template void apply_letter_pair_hadamard<S>(Eigen::Tensor<S, 3> &, int, int);
+    template void apply_letter_pair_hadamard<S>(Eigen::Tensor<S, 3> &, int, int);                                    \
+    template void apply_letter_pair_transform<S>(SymFunction<S> &, int, int, const Eigen::Matrix<S, 2, 2> &);       \
+    template void apply_letter_pair_hadamard<S>(SymFunction<S> &, int, int);                                        \
+    template SymFunction<S> scale_orbits<S>(const SymFunction<S> &, OrbitScaling);                                  \
+    template SymFunction<S> unscale_orbits<S>(const SymFunction<S> &, OrbitScaling);
 ORBIT_PAIR_INSTANTIATE(double)
 ORBIT_PAIR_INSTANTIATE(long double)
 ORBIT_PAIR_INSTANTIATE(std::complex<double>)

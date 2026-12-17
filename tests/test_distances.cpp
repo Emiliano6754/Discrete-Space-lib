@@ -161,8 +161,8 @@ static void check_su2_characteristic(const unsigned int &N) {
     sym_space_loop(N, [&](int const &r, int const &q, int const &p) {
         characteristic(p, q, r) *= std::pow(nx, (-p + q + r) / 2) * std::pow(ny, (p + q - r) / 2) * std::pow(nz, (p - q + r) / 2);
     });
-    const Eigen::Tensor<double, 0> max_diff = (characteristic_symQ(N, size, characteristic) - get_symQ(N, size, su2_coherent_state(N, size, theta, phi))).abs().maximum();
-    check("eq. 15 N=" + std::to_string(N), max_diff(0), 0, 1e-5);
+    const double max_diff = (characteristic_symQ(N, size, characteristic).values() - get_symQ(N, size, su2_coherent_state(N, size, theta, phi)).values()).abs().maxCoeff();
+    check("eq. 15 N=" + std::to_string(N), max_diff, 0, 1e-5);
 }
 
 // H^gamma Z^mu X^nu |psi>, applying one gate at a time

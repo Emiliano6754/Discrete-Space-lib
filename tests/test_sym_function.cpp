@@ -8,19 +8,9 @@
 #include<iostream>
 #include<string>
 
+#include<orbit_transforms.h>
 #include<sym_function.h>
 #include<sym_space.h>
-
-// Letter counts of the orbit at (m, n, k) and log of its size, computed directly
-static OrbitCounts orbit_counts(int N, int m, int n, int k) {
-    const int both = (m + n - k) / 2;
-    return {N - m - n + both, n - both, m - both, both};
-}
-static long double log_orbit_multiplicity(int N, OrbitCounts const &c) {
-    long double value = std::lgamma(static_cast<long double>(N) + 1);
-    for (int x : c) value -= std::lgamma(static_cast<long double>(x) + 1);
-    return value;
-}
 
 static int failures = 0;
 static void check(bool ok, std::string const &message) {

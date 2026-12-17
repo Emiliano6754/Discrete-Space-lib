@@ -48,7 +48,7 @@ kravchuk_exp const& graph_state::get_kravchuk_symQ() {
 }
 
 // Returns a const reference to symQ. Computes symQ if not valid
-Eigen::Tensor<double, 3> const& graph_state::get_symQ() {
+SymFunction<double> const& graph_state::get_symQ() {
     validate_symQ();
     return symQ;
 }
@@ -163,7 +163,8 @@ void graph_state::compute_kravchuk_symQ() {
 // Computes the symQ, setting valid_symQ to true. Clamps negative roundoff after the orbit transform
 void graph_state::compute_symQ() {
     validate_characteristic();
-    symQ = characteristic_symQ(n_qubits,state_size,characteristic).unaryExpr(negatives_to_zero);
+    symQ = characteristic_symQ(n_qubits,state_size,characteristic);
+    symQ.values() = symQ.values().unaryExpr(negatives_to_zero);
     valid_symQ = true;
 }
 

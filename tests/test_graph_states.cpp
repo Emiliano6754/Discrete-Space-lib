@@ -60,10 +60,11 @@ static void check_graph(const unsigned int &N, const simple_graph &graph, const 
 
     // pure_Qfunc_from_operational is checked against its definition in DiscreteSpace/tests
     check(name + " Q", (state.get_Qfunc() - pure_Qfunc_from_operational(N, size, psi)).cwiseAbs().maxCoeff(), 1e-12);
-    const Eigen::Tensor<double, 0> diff_Q = (state.get_symQ() - get_symQ(N, size, psi)).abs().maximum();
-    check(name + " symQ", diff_Q(0), 1e-8);
+    const double diff_Q = (state.get_symQ().values() - get_symQ(N, size, psi).values()).abs().maxCoeff();
+    check(name + " symQ", diff_Q, 1e-8);
     const auto expanded = state.get_kravchuk_symQ().as_binom_tensor();
-    const Eigen::Tensor<double, 0> diff_exp = (expanded - state.get_symQ()).abs().maximum();
+    const Eigen::Tensor<double, 3> symQ_cube = state.get_symQ(); // Kravchuk expansions live on the cube
+    const Eigen::Tensor<double, 0> diff_exp = (expanded - symQ_cube).abs().maximum();
     check(name + " Kravchuk symQ", diff_exp(0), 1e-8);
 }
 

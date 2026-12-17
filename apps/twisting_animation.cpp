@@ -86,10 +86,11 @@ int main(int argc, char **argv) {
 
     Eigen::Matrix2cd plus_x;
     plus_x << 0.5, 0.5, 0.5, 0.5;
-    const SymQTensor chi0 = pauli_orbits_product(plus_x, N);
-    // Real Pauli orbits for the exact method, in the chosen precision
-    Eigen::Tensor<double, 3> chi0_double;
-    Eigen::Tensor<long double, 3> chi0_long;
+    using CF = SymFunction<std::complex<double>>;
+    const CF chi0 = pauli_orbits_product(plus_x, N);
+    // Real Pauli orbits for the exact method, in the chosen precision (compact storage)
+    SymFunction<double> chi0_double;
+    SymFunction<long double> chi0_long;
     if (!stepping) {
         if (long_double) chi0_long = pauli_orbits_product_hermitian<long double>(plus_x, N);
         else chi0_double = pauli_orbits_product_hermitian<double>(plus_x, N);
@@ -98,20 +99,21 @@ int main(int argc, char **argv) {
     const double to_probability = std::pow(2.0, -static_cast<double>(N));
     // State equation d rho/dt = -i[H, rho]: the Heisenberg generators with coupling -1/N
     const double coupling = 1.0 / N;
-    SymQTensor v;
-    std::function<SymQTensor(SymQTensor const &)> state_rhs, to_sym_Q;
+    CF v;
+    std::function<CF(CF const &)> state_rhs, to_sym_Q;
     if (method == "qraw") {
-        v = sym_Q_product(plus_x, N);
-        state_rhs = [=](SymQTensor const &x) { return sym_Q_twisting_heisenberg(x, -coupling); };
-        to_sym_Q = [](SymQTensor const &x) { return x; };
+        // The tetrahedral generators (kept for comparison) work on cube tensors: convert at the call
+        v = CF::from_cube(sym_Q_product(plus_x, N));
+        state_rhs = [=](CF const &x) { return CF::from_cube(sym_Q_twisting_heisenberg(x.to_cube(), -coupling)); };
+        to_sym_Q = [](CF const &x) { return x; };
     } else if (method == "qmean") {
-        v = scale_orbits(sym_Q_product(plus_x, N), OrbitScaling::Mean);
-        state_rhs = [=](SymQTensor const &x) { return sym_Q_twisting_heisenberg(x, -coupling, OrbitScaling::Mean); };
-        to_sym_Q = [](SymQTensor const &x) { return unscale_orbits(x, OrbitScaling::Mean); };
+        v = scale_orbits(CF::from_cube(sym_Q_product(plus_x, N)), OrbitScaling::Mean);
+        state_rhs = [=](CF const &x) { return CF::from_cube(sym_Q_twisting_heisenberg(x.to_cube(), -coupling, OrbitScaling::Mean)); };
+        to_sym_Q = [](CF const &x) { return unscale_orbits(x, OrbitScaling::Mean); };
     } else if (method == "pauli") {
         v = chi0;
-        state_rhs = [=](SymQTensor const &x) { return pauli_orbits_twisting_heisenberg(x, -coupling); };
-        to_sym_Q = [](SymQTensor const &x) { return sym_Q_from_pauli_orbits(x); };
+        state_rhs = [=](CF const &x) { return pauli_orbits_twisting_heisenberg(x, -coupling); };
+        to_sym_Q = [](CF const &x) { return sym_Q_from_pauli_orbits(x); };
     }
 
     SymSpacePlot plot(N, {
@@ -127,7 +129,7 @@ int main(int argc, char **argv) {
                                           .horizontal = TextAnnotation::Align::Center});
 
     Animator video(plot, output, {.fps = 30});
-    Eigen::Tensor<std::complex<double>, 3> shown;
+    CF shown;
 
     auto clock_start = std::chrono::steady_clock::now();
     double evolve_seconds = 0, render_seconds = 0;
@@ -136,7 +138,7 @@ int main(int argc, char **argv) {
     for (int f = 0; f < frames; f++) {
         const double t = f * frame_dt;
         auto t0 = std::chrono::steady_clock::now();
-        SymQTensor q;
+        CF q;
         if (stepping) {
             for (int s = 0; f > 0 && s < steps_per_frame; s++) {
                 auto k1 = state_rhs(v);
@@ -148,8 +150,7 @@ int main(int argc, char **argv) {
             q = to_sym_Q(v);
         } else if (long_double) {
             const long double t_long = f * (std::numbers::pi_v<long double> * N / 8 * fraction / (frames - 1));
-            const Eigen::Tensor<long double, 3> q_long = sym_Q_from_pauli_orbits(pauli_orbits_twisting_exact(chi0_long, 1.0L / N, t_long));
-            q = q_long.cast<double>().cast<std::complex<double>>();
+            q = sym_Q_from_pauli_orbits(pauli_orbits_twisting_exact(chi0_long, 1.0L / N, t_long)).cast<double>().cast<std::complex<double>>();
         } else {
             q = sym_Q_from_pauli_orbits(pauli_orbits_twisting_exact(chi0_double, coupling, t)).cast<std::complex<double>>();
         }

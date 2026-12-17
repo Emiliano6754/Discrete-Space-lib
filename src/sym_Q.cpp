@@ -9,43 +9,52 @@
 using namespace tetra_detail;
 
 // Returns the symmetrized Q function for a given state (specified by its Q function)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc) {
-    Eigen::Tensor<double, 3> symQ(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    symQ.setZero();
-
-    unsigned int halpha = 0;
-    for(unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-        halpha = std::popcount(alpha);
+SymFunction<double> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc) {
+    SymFunction<double> symQ(static_cast<int>(n_qubits));
+    SymSpaceLayout const &layout = symQ.layout();
+    for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
+        const int halpha = std::popcount(alpha);
         for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-            symQ(halpha, std::popcount(beta), std::popcount(alpha^beta)) += Qfunc(alpha, beta);
+            symQ[layout.index(halpha, std::popcount(beta), std::popcount(alpha ^ beta))] += Qfunc(alpha, beta);
         }
     }
     return symQ;
 }
 
 // Returns the symmetrized Q function for a given state (specified by its operational basis expansion). Assumes the state has no complex phases
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXd &state) {
+SymFunction<double> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXd &state) {
     const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
     return get_symQ(n_qubits, qubitstate_size, Qfunc);
 }
 
 // Returns the symmetrized Q function for a given state (specified by its operational basis expansion)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state) {
+SymFunction<double> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state) {
     const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
     return get_symQ(n_qubits, qubitstate_size, Qfunc);
 }
 
 // Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter
-Eigen::Tensor<double, 3> get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu) {
-    Eigen::Tensor<double, 3> symQ(n_qubits + 1, n_qubits + 1, n_qubits + 1);
+SymFunction<double> get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu) {
+    SymFunction<double> symQ(static_cast<int>(n_qubits));
     get_displaced_symQ(n_qubits, qubitstate_size, Qfunc, mu, nu, symQ);
     return symQ;
 }
 
-// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter. Stores it in symQ to avoid allocations, which must already have the right dimensions
+// The Q function of the displaced state is Q(alpha + mu, beta + nu). Qfunc is stored by columns, so alpha goes in the inner loop
+void get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu, SymFunction<double> &symQ) {
+    if (symQ.n_qubits() != static_cast<int>(n_qubits)) throw std::invalid_argument("get_displaced_symQ: symQ has the wrong size");
+    symQ.set_zero();
+    SymSpaceLayout const &layout = symQ.layout();
+    for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
+        const int hbeta = std::popcount(beta);
+        for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
+            symQ[layout.index(std::popcount(alpha), hbeta, std::popcount(alpha ^ beta))] += Qfunc(alpha ^ mu, beta ^ nu);
+        }
+    }
+}
+
 void get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu, Eigen::Tensor<double, 3> &symQ) {
     symQ.setZero();
-    // The Q function of the displaced state is Q(alpha + mu, beta + nu). Qfunc is stored by columns, so alpha goes in the inner loop
     for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
         const unsigned int hbeta = std::popcount(beta);
         for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
@@ -55,7 +64,7 @@ void get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubits
 }
 
 // Returns the raw symmetrized Q function of the product operator site^{⊗N}
-Eigen::Tensor<std::complex<double>, 3> sym_Q_product(const Eigen::Matrix2cd &site, unsigned int n_qubits) {
+SymFunction<std::complex<double>> sym_Q_product(const Eigen::Matrix2cd &site, unsigned int n_qubits) {
     // Tetrahedral samples Tr(site Π_ab), Π_ab = (I + n·σ)/2 with n = ((-1)^a, (-1)^(a+b), (-1)^b)/√3.
     // The pair (a, b) adds a to m, b to n and a xor b to k
     const std::complex<double> i(0, 1);
@@ -73,10 +82,9 @@ Eigen::Tensor<std::complex<double>, 3> sym_Q_product(const Eigen::Matrix2cd &sit
         log_f[l] = f[l] == std::complex<double>(0) ? std::complex<double>(0) : std::log(f[l]);
     }
 
-    Eigen::Tensor<std::complex<double>, 3> q(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    q.setZero();
+    SymFunction<std::complex<double>> q(static_cast<int>(n_qubits));
     const double lgamma_N = std::lgamma(n_qubits + 1.0);
-    sym_space_loop(n_qubits, [&](int m, int n, int k) {
+    q.for_each([&](std::size_t index, int m, int n, int k) {
         // Number of sites of each kind (a,b): 11, 10, 01, 00
         const int c11 = (m + n - k) / 2, c10 = m - c11, c01 = n - c11;
         const int c00 = static_cast<int>(n_qubits) - c10 - c01 - c11;
@@ -87,38 +95,44 @@ Eigen::Tensor<std::complex<double>, 3> sym_Q_product(const Eigen::Matrix2cd &sit
             if (f[l] == std::complex<double>(0)) return; // Entry is exactly zero
             log_value += static_cast<double>(c[l]) * log_f[l] - std::lgamma(c[l] + 1.0);
         }
-        q(m, n, k) = std::exp(log_value);
+        q[index] = std::exp(log_value);
     });
     return q;
 }
 
-SymQTensor sym_Q_from_operator(Eigen::MatrixXcd matrix) {
+SymFunction<std::complex<double>> sym_Q_from_operator(Eigen::MatrixXcd matrix) {
     const auto d=static_cast<std::size_t>(matrix.rows());
     if (matrix.rows()!=matrix.cols() || !std::has_single_bit(d))
         throw std::invalid_argument("operator dimension must be a power of two");
     const int N=std::countr_zero(d);
     transform_sites(matrix,frame().analysis);
-    SymQTensor q(N+1,N+1,N+1);
-    q.setZero();
+    SymFunction<std::complex<double>> q(N);
+    SymSpaceLayout const &layout=q.layout();
     for (std::size_t a=0; a<d; ++a)
         for (std::size_t b=0; b<d; ++b)
-            q(std::popcount(a),std::popcount(b),std::popcount(a^b))+=matrix(a,b);
+            q[layout.index(std::popcount(a),std::popcount(b),std::popcount(a^b))]+=matrix(a,b);
     return q;
 }
 
-Eigen::MatrixXcd operator_from_sym_Q(const SymQTensor& q) {
-    const int N=qubits(q);
+Eigen::MatrixXcd operator_from_sym_Q(const SymFunction<std::complex<double>>& q) {
+    const int N=q.n_qubits();
     if (2*N >= int(std::numeric_limits<Eigen::Index>::digits) ||
         N >= int(std::numeric_limits<std::size_t>::digits)/2-2)
         throw std::length_error("dense operator exceeds addressable memory");
     const auto d=std::size_t{1}<<N;
-    const auto multiplicity=get_Rmnk(N);
+    SymSpaceLayout const &layout=q.layout();
+    auto const &root=layout.sqrt_multiplicities();
     Eigen::MatrixXcd matrix(d,d);
     for (std::size_t a=0; a<d; ++a)
         for (std::size_t b=0; b<d; ++b) {
-            int m=std::popcount(a), n=std::popcount(b), k=std::popcount(a^b);
-            matrix(a,b)=q(m,n,k)/multiplicity(m,n,k);
+            const std::size_t index=layout.index(std::popcount(a),std::popcount(b),std::popcount(a^b));
+            matrix(a,b)=q[index]/static_cast<double>(root[index]*root[index]);
         }
     transform_sites(matrix,frame().synthesis);
     return matrix;
+}
+
+Eigen::MatrixXcd operator_from_sym_Q(const SymQTensor& q) {
+    qubits(q); // Shape check
+    return operator_from_sym_Q(SymFunction<std::complex<double>>::from_cube(q));
 }

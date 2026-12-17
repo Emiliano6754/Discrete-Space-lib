@@ -5,6 +5,7 @@
 #include<Eigen/Dense>
 #include<unsupported/Eigen/CXX11/Tensor>
 #include<kravchuk.h>
+#include<sym_function.h>
 #include "graph.h"
 
 class graph_state {
@@ -26,7 +27,8 @@ public:
     // Returns the symQ function as a kravchuk_exp const reference. Computes kravchuk_symQ if not valid
     kravchuk_exp const& get_kravchuk_symQ();
     // Returns a const reference to symQ. Computes symQ if not valid
-    Eigen::Tensor<double, 3> const& get_symQ();
+    // Compact storage (sym_function.h); converts implicitly to the (N+1)^3 cube tensor
+    SymFunction<double> const& get_symQ();
     // Returns the graph state expanded in the operational basis
     Eigen::VectorXcd get_operational_state() const;
     // Returns a const reference to Qfunc. Computes Qfunc if not valid
@@ -52,7 +54,7 @@ private:
     bool valid_kravchuk_symQ;
     kravchuk_exp kravchuk_symQ;
     bool valid_symQ;
-    Eigen::Tensor<double, 3> symQ;
+    SymFunction<double> symQ;
     bool valid_Qfunc;
     Eigen::MatrixXd Qfunc;
 

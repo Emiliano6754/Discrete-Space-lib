@@ -147,7 +147,9 @@ int main() {
     }
 
     std::cout << "Real Pauli orbits in double and long double" << std::endl;
-    auto to_complex = [](auto const &real) {
+    auto to_complex = [](auto const &input) {
+        // Accepts real cube tensors and compact SymFunction storage
+        const auto real = [&] { if constexpr (requires { input.to_cube(); }) return input.to_cube(); else return input; }();
         SymQTensor c(real.dimensions());
         for (Eigen::Index i = 0; i < real.size(); i++) c.data()[i] = Complex(static_cast<double>(real.data()[i]), 0);
         return c;

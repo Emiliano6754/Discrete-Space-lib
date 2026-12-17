@@ -50,27 +50,37 @@ SymQTensor sym_Q_twisting_heisenberg(const SymQTensor &b, double coupling, Orbit
 // chi(p, q, r) = sum of Tr(B W) over the Hermitian Pauli words W = (-i)^|γ∧η| Z^γ X^η with Z weight
 // p = |γ|, X weight q = |η| and r = |γ+η|. This is the characteristic function layout of graph_state
 
+// Functions with a SymQTensor signature also take compact SymFunction<std::complex<double>> storage
+// (sym_function.h), which is how they are implemented; the tensor versions convert and call those.
+// Functions that create orbit sums return SymFunction, which converts implicitly to SymQTensor.
+
 // Dense reference, O(8^N): for tests only
-SymQTensor pauli_orbits_from_operator(const Eigen::MatrixXcd &matrix);
+SymFunction<std::complex<double>> pauli_orbits_from_operator(const Eigen::MatrixXcd &matrix);
 // Product operator site^{⊗N} in O(N^3), as sym_Q_product
-SymQTensor pauli_orbits_product(const Eigen::Matrix2cd &site, unsigned int n_qubits);
+SymFunction<std::complex<double>> pauli_orbits_product(const Eigen::Matrix2cd &site, unsigned int n_qubits);
 // Raw sym Q from raw Pauli orbit sums, through characteristic_symQ (stable: weights <= 1 followed
 // by an orthogonal transform)
 SymQTensor sym_Q_from_pauli_orbits(const SymQTensor &chi);
+SymFunction<std::complex<double>> sym_Q_from_pauli_orbits(const SymFunction<std::complex<double>> &chi);
 
 // i[H, B] from the differential star product of the generating functions (eq. star of the notes,
 // which stops at second order since deg f_H = 2). Input and output in the given scaling
 SymQTensor pauli_orbits_twisting_heisenberg(const SymQTensor &b, double coupling, OrbitScaling scaling = OrbitScaling::RawSum);
+SymFunction<std::complex<double>> pauli_orbits_twisting_heisenberg(const SymFunction<std::complex<double>> &b, double coupling,
+                                                                   OrbitScaling scaling = OrbitScaling::RawSum);
 
 // The same generator from collective one-site actions, V(l - r) V(l + r) with l, r the left and right
 // multiplications by Z (eq. shift). Used to cross-check the star product form
 SymQTensor pauli_orbits_twisting_heisenberg_collective(const SymQTensor &b, double coupling, OrbitScaling scaling = OrbitScaling::RawSum);
+SymFunction<std::complex<double>> pauli_orbits_twisting_heisenberg_collective(const SymFunction<std::complex<double>> &b, double coupling,
+                                                                              OrbitScaling scaling = OrbitScaling::RawSum);
 
 // Exact state evolution rho -> U rho U^dagger, U = exp(-i t H), for raw Pauli orbit sums. H is diagonal
 // in matrix units |a><b|, so each matrix-unit orbit only gains the phase exp(-i t coupling (z_L^2 - z_R^2)).
 // The change between Pauli and matrix-unit orbits is orthogonal in normalized coordinates (per letter
 // pair, a normalized Kravchuk transform), so the result is accurate for any N and t, without time steps
 SymQTensor pauli_orbits_twisting_exact(const SymQTensor &chi, double coupling, double t);
+SymFunction<std::complex<double>> pauli_orbits_twisting_exact(const SymFunction<std::complex<double>> &chi, double coupling, double t);
 
 // ---------------------------------------------------------------------------
 // Evolutions diagonal in matrix units
@@ -84,6 +94,8 @@ SymQTensor pauli_orbits_twisting_exact(const SymQTensor &chi, double coupling, d
 template<class Real>
 using MatrixUnitFactor = std::function<std::complex<Real>(OrbitCounts const &)>;
 SymQTensor pauli_orbits_matrix_unit_diagonal(const SymQTensor &chi, MatrixUnitFactor<double> const &factor);
+SymFunction<std::complex<double>> pauli_orbits_matrix_unit_diagonal(const SymFunction<std::complex<double>> &chi,
+                                                                    MatrixUnitFactor<double> const &factor);
 
 // ---------------------------------------------------------------------------
 // Collective Hamiltonians
@@ -100,11 +112,15 @@ struct CollectiveHamiltonian {
 // given scaling; raw sums are recommended (see above)
 SymQTensor pauli_orbits_collective_heisenberg(const SymQTensor &b, CollectiveHamiltonian const &H,
                                               OrbitScaling scaling = OrbitScaling::RawSum);
+SymFunction<std::complex<double>> pauli_orbits_collective_heisenberg(const SymFunction<std::complex<double>> &b, CollectiveHamiltonian const &H,
+                                                                     OrbitScaling scaling = OrbitScaling::RawSum);
 
 // One RK4 step of the state equation d rho/dt = -i[H, rho] for Pauli orbit sums in the given scaling.
 // The generator's eigenvalues are energy differences, so dt must stay well below 2.8 / (spread of H)
 SymQTensor pauli_orbits_rk4_step(const SymQTensor &chi, CollectiveHamiltonian const &H, double dt,
                                  OrbitScaling scaling = OrbitScaling::RawSum);
+SymFunction<std::complex<double>> pauli_orbits_rk4_step(const SymFunction<std::complex<double>> &chi, CollectiveHamiltonian const &H,
+                                                        double dt, OrbitScaling scaling = OrbitScaling::RawSum);
 
 // ---------------------------------------------------------------------------
 // Real Pauli orbits of Hermitian operators in a chosen precision
@@ -149,22 +165,29 @@ SymQTensor pauli_orbits_rk4_step(const SymQTensor &chi, CollectiveHamiltonian co
 
 // Product operator site^{⊗N} with site Hermitian (throws std::invalid_argument otherwise)
 template<std::floating_point Real>
-Eigen::Tensor<Real, 3> pauli_orbits_product_hermitian(const Eigen::Matrix2cd &site, unsigned int n_qubits);
+SymFunction<Real> pauli_orbits_product_hermitian(const Eigen::Matrix2cd &site, unsigned int n_qubits);
 
 // Exact twisting evolution of real Pauli orbit sums (see the complex version above). The imaginary part
 // that round-off produces is discarded
 template<std::floating_point Real>
 Eigen::Tensor<Real, 3> pauli_orbits_twisting_exact(const Eigen::Tensor<Real, 3> &chi, std::type_identity_t<Real> coupling,
                                                    std::type_identity_t<Real> t);
+template<std::floating_point Real>
+SymFunction<Real> pauli_orbits_twisting_exact(const SymFunction<Real> &chi, std::type_identity_t<Real> coupling,
+                                              std::type_identity_t<Real> t);
 
 // Raw sym Q from real Pauli orbit sums (as the complex version above)
 template<std::floating_point Real>
 Eigen::Tensor<Real, 3> sym_Q_from_pauli_orbits(const Eigen::Tensor<Real, 3> &chi);
+template<std::floating_point Real>
+SymFunction<Real> sym_Q_from_pauli_orbits(const SymFunction<Real> &chi);
 
 // Matrix-unit diagonal evolution of real Pauli orbit sums (see the complex version above). The factor
 // must map the counts (a, b, c, d) and (a, d, c, b) to complex conjugates, as every Hermitian evolution
 // does, for the result to be real; the imaginary part round-off leaves is discarded
 template<std::floating_point Real>
 Eigen::Tensor<Real, 3> pauli_orbits_matrix_unit_diagonal(const Eigen::Tensor<Real, 3> &chi, MatrixUnitFactor<Real> const &factor);
+template<std::floating_point Real>
+SymFunction<Real> pauli_orbits_matrix_unit_diagonal(const SymFunction<Real> &chi, MatrixUnitFactor<Real> const &factor);
 
 #endif

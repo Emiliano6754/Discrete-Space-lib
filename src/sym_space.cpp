@@ -459,15 +459,11 @@ void get_Kravchuk_expansion_Gfunc(const unsigned int &n_qubits, const unsigned i
     Kravchuk_exp *= sym_space_mask(n_qubits);
 }
 template<std::floating_point Real>
-Eigen::Tensor<Real,3> gmnk_transform(const Eigen::Tensor<Real,3>& input, bool normalize) {
-    const auto d=input.dimension(0);
-    if (d<1 || input.dimension(1)!=d || input.dimension(2)!=d)
-        throw std::invalid_argument("gmnk_transform requires a nonempty cubic tensor");
-    const int N=d-1;
+SymFunction<Real> gmnk_transform(const SymFunction<Real>& input, bool normalize) {
     // Normalized orbit coordinates, letters 00,01,10,11 (orbit_transforms.h). The two ordinary Walsh bits
     // act on the letter pairs (00,01),(10,11) and (00,10),(01,11); for each pair the two spectator counts
     // fix the size of the normalized binary symmetric power, a normalized Kravchuk matrix
-    Eigen::Tensor<Real,3> work=scale_orbits(input,OrbitScaling::Normalized);
+    SymFunction<Real> work=scale_orbits(input,OrbitScaling::Normalized);
     apply_letter_pair_hadamard(work,0,1);
     apply_letter_pair_hadamard(work,2,3);
     apply_letter_pair_hadamard(work,0,2);
@@ -475,20 +471,32 @@ Eigen::Tensor<Real,3> gmnk_transform(const Eigen::Tensor<Real,3>& input, bool no
 
     // Swapping 01 and 10 changes the ordinary dot product to the
     // symplectic pairing. Undo the orbit normalization at the output.
-    Eigen::Tensor<Real,3> out(d,d,d);
-    out.setZero();
-    const long double scale=normalize ? 1.0L : std::exp2(static_cast<long double>(N));
-    sym_space_loop(N,[&](int m,int n,int k) {
-        const OrbitCounts c=orbit_counts(N,m,n,k);
-        const auto [m2,n2,k2]=orbit_grid_index(OrbitCounts{c[0],c[2],c[1],c[3]});
-        out(m,n,k)=work(m2,n2,k2)*Real(scale*orbit_sqrt_multiplicity(N,c));
-    });
+    SymSpaceLayout const &layout=input.layout();
+    auto const &root=layout.sqrt_multiplicities();
+    const long double scale=normalize ? 1.0L : std::exp2(static_cast<long double>(layout.n_qubits()));
+    SymFunction<Real> out(input.layout_ptr(), SymFunction<Real>::Values::Zero(input.size()));
+    for (std::size_t i=0; i<input.size(); ++i) {
+        const OrbitCounts c=layout.counts(i);
+        out[i]=work[layout.index(OrbitCounts{c[0],c[2],c[1],c[3]})]*Real(scale*root[i]);
+    }
     return out;
+}
+
+template<std::floating_point Real>
+Eigen::Tensor<Real,3> gmnk_transform(const Eigen::Tensor<Real,3>& input, bool normalize) {
+    const auto d=input.dimension(0);
+    if (d<1 || input.dimension(1)!=d || input.dimension(2)!=d)
+        throw std::invalid_argument("gmnk_transform requires a nonempty cubic tensor");
+    return gmnk_transform(SymFunction<Real>::from_cube(input),normalize).to_cube();
 }
 
 Eigen::Tensor<double,3> gmnk_transform(const Eigen::Tensor<double,3>& input, bool normalize) {
     return gmnk_transform<double>(input,normalize);
 }
+
+template SymFunction<double> gmnk_transform<double>(const SymFunction<double>&, bool);
+template SymFunction<long double> gmnk_transform<long double>(const SymFunction<long double>&, bool);
+
 
 template Eigen::Tensor<double,3> gmnk_transform<double>(const Eigen::Tensor<double,3>&, bool);
 template Eigen::Tensor<long double,3> gmnk_transform<long double>(const Eigen::Tensor<long double,3>&, bool);

@@ -111,9 +111,9 @@ int main() {
         const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(N, size, generic);
         for (unsigned int mu = 0; mu < size; mu++)
             for (unsigned int nu = 0; nu < size; nu++) {
-                const Eigen::Tensor<double, 3> expected = get_symQ(N, size, Eigen::VectorXcd(displacement_operator(N, mu, nu) * generic));
-                const Eigen::Tensor<double, 0> max_diff = (get_displaced_symQ(N, size, Qfunc, mu, nu) - expected).abs().maximum();
-                check("displaced symQ", max_diff(0));
+                const auto expected = get_symQ(N, size, Eigen::VectorXcd(displacement_operator(N, mu, nu) * generic));
+                const double max_diff = (get_displaced_symQ(N, size, Qfunc, mu, nu).values() - expected.values()).abs().maxCoeff();
+                check("displaced symQ", max_diff);
             }
     }
 

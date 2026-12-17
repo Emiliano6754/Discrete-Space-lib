@@ -137,7 +137,7 @@ void direct_distance_interesting_states() {
         
         Eigen::VectorXd state = GHZ_state(n_qubits);
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
+        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc).to_cube();
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
         G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
         R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
@@ -146,7 +146,7 @@ void direct_distance_interesting_states() {
         
         state = cluster_state(n_qubits, qubitstate_size);
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
+        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc).to_cube();
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
         G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
         R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
@@ -155,7 +155,7 @@ void direct_distance_interesting_states() {
         
         state = singlet_state(n_qubits);
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
+        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc).to_cube();
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
         G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
         R_distance = hellinger_distance2(sym_Qfunc, Rmnk);
@@ -164,7 +164,7 @@ void direct_distance_interesting_states() {
         
         state = W_state(n_qubits, qubitstate_size);
         Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc);
+        sym_Qfunc = get_symQ(n_qubits, qubitstate_size, Qfunc).to_cube();
         Gfunc = get_Gfunc(n_qubits, qubitstate_size, sym_Qfunc);
         G_distance = hellinger_distance2(sym_Qfunc, Gfunc);
         R_distance = hellinger_distance2(sym_Qfunc, Rmnk);

@@ -28,7 +28,7 @@
 #include<Eigen/Dense>
 #include<unsupported/Eigen/CXX11/Tensor>
 
-#include "sym_function.h" // OrbitCounts
+#include "sym_function.h" // OrbitCounts, SymFunction
 
 // Orbit tensors of complex operators (same type as SymQTensor in sym_Q.h)
 using OrbitTensor = Eigen::Tensor<std::complex<double>, 3>;
@@ -58,6 +58,12 @@ template<std::floating_point Real>
 Eigen::Tensor<Real, 3> scale_orbits(const Eigen::Tensor<Real, 3> &raw, OrbitScaling scaling);
 template<std::floating_point Real>
 Eigen::Tensor<Real, 3> unscale_orbits(const Eigen::Tensor<Real, 3> &scaled, OrbitScaling scaling);
+// Compact versions (SymFunction, sym_function.h); the tensor versions convert and call these. T is double,
+// long double or their std::complex
+template<class T>
+SymFunction<T> scale_orbits(const SymFunction<T> &raw, OrbitScaling scaling);
+template<class T>
+SymFunction<T> unscale_orbits(const SymFunction<T> &scaled, OrbitScaling scaling);
 
 // ---------------------------------------------------------------------------
 // Collective one-site actions
@@ -67,6 +73,8 @@ Eigen::Tensor<Real, 3> unscale_orbits(const Eigen::Tensor<Real, 3> &scaled, Orbi
 // left or right multiplication by a local operator, V(E) is the multiplication by its collective sum.
 // Input and output in the given scaling
 OrbitTensor collective_action(const OrbitTensor &orbits, const Eigen::Matrix4cd &E, OrbitScaling scaling = OrbitScaling::RawSum);
+SymFunction<std::complex<double>> collective_action(const SymFunction<std::complex<double>> &orbits, const Eigen::Matrix4cd &E,
+                                                    OrbitScaling scaling = OrbitScaling::RawSum);
 
 // Left and right multiplication by the Pauli matrix of axis 0, 1, 2 (X, Y, Z) on the Pauli letters
 // (I, X, Z, Y), entries (destination, source). For example sigma_z X = iY gives left(2)(Y, X) = i
@@ -100,5 +108,12 @@ void apply_letter_pair_transform(Eigen::Tensor<Scalar, 3> &normalized_orbits, in
 // N). This is the path the precision guide of sym_dynamics.h was measured on
 template<class Scalar>
 void apply_letter_pair_hadamard(Eigen::Tensor<Scalar, 3> &normalized_orbits, int first, int second);
+
+// Compact versions (the tensor versions above convert and call these)
+template<class Scalar>
+void apply_letter_pair_transform(SymFunction<Scalar> &normalized_orbits, int first, int second,
+                                 const Eigen::Matrix<Scalar, 2, 2> &M);
+template<class Scalar>
+void apply_letter_pair_hadamard(SymFunction<Scalar> &normalized_orbits, int first, int second);
 
 #endif

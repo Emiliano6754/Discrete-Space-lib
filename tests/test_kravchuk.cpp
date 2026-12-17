@@ -61,7 +61,7 @@ void check_product_state() {
         assert(std::abs(values(m,n,k)-1)<1e-12);
         ref(m,n,k)*=std::pow(a,N-m)*std::pow(1-a,m);
     });
-    auto raw=characteristic_symQ(N,1u<<N,characteristic);
+    Eigen::Tensor<double,3> raw=characteristic_symQ(N,1u<<N,characteristic);
     auto reconstructed=expansion.as_binom_tensor();
     assert(std::abs(expansion.binom_eval(12,12,12)/ref(12,12,12)-1)<1e-11);
     for (const auto* result : {&raw,&reconstructed}) {

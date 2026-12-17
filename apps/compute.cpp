@@ -138,7 +138,7 @@ void save_coherent_state_symQ() {
         sym_space_loop(n_qubits, [&] (int const &r, int const &q, int const &p) {
             characteristic(p, q, r) *= std::pow(n_x, (-p + q + r) / 2) * std::pow(n_y, (p + q - r) / 2) * std::pow(n_z, (p - q + r) / 2);
         });
-        symQ = characteristic_symQ(n_qubits, qubitstate_size, characteristic);
+        symQ = characteristic_symQ(n_qubits, qubitstate_size, characteristic).to_cube();
         std::cout << "Enter a filename, without number of qubits and filetype" << std::endl;
         std::cin >> filename;
         save_symQfunc(symQ, filename + "_q" + std::to_string(n_qubits) + ".txt");
@@ -153,7 +153,7 @@ void save_coherent_state_symQ() {
         sym_space_loop(n_qubits, [&] (int const &r, int const &q, int const &p) {
             characteristic(p, q, r) *= std::pow(SQRT3, -(p + q + r) / 2);
         });
-        symQ = characteristic_symQ(n_qubits, qubitstate_size, characteristic);
+        symQ = characteristic_symQ(n_qubits, qubitstate_size, characteristic).to_cube();
         filename = "coherent_" + std::to_string(s) + "_" + std::to_string(t) + "_" + std::to_string(u) + "_q" + std::to_string(n_qubits) + ".txt";
         save_symQfunc(symQ, filename);
         return;

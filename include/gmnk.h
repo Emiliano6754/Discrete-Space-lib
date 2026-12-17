@@ -2,6 +2,7 @@
 
 #include <array>
 #include <concepts>
+#include "sym_function.h"
 #include <utility>
 #include <cstdint>
 #include <limits>
@@ -61,6 +62,9 @@ Eigen::Tensor<double,3> gmnk_transform(const Eigen::Tensor<double,3>& input,
 template<std::floating_point Real>
 Eigen::Tensor<Real,3> gmnk_transform(const Eigen::Tensor<Real,3>& input,
                                      bool normalize=false);
+// On compact storage (sym_function.h), which is how it is implemented
+template<std::floating_point Real>
+SymFunction<Real> gmnk_transform(const SymFunction<Real>& input, bool normalize=false);
 
 namespace gmnk_detail {
 // Count the two choices t=0,1 per site. The three mode increments
