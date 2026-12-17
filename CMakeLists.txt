@@ -79,6 +79,7 @@ add_library(discrete_space STATIC
     src/sym_dynamics.cpp
     src/orbit_transforms.cpp
     src/sym_function.cpp
+    src/ising_dynamics.cpp
     # Formerly StabilizerStates
     src/graph.cpp
     src/graph_state.cpp
@@ -136,6 +137,8 @@ if(DS_BUILD_APPS)
     if(DS_HAVE_VIZ)
         add_executable(twisting_animation apps/twisting_animation.cpp)
         target_link_libraries(twisting_animation PRIVATE discrete_space_viz)
+        add_executable(ising_animation apps/ising_animation.cpp)
+        target_link_libraries(ising_animation PRIVATE discrete_space_viz)
         add_executable(compare_twisting apps/compare_twisting.cpp)
         target_link_libraries(compare_twisting PRIVATE discrete_space_viz)
     endif()
@@ -154,6 +157,7 @@ if(DS_BUILD_TESTS)
         test_star_product
         test_sym_Q_product
         test_sym_dynamics
+        test_ising_dynamics
         test_sym_function
         test_graph_states
         test_graph_generator)
