@@ -17,8 +17,12 @@
 // from looking along the n axis and slightly above, shows that plane obliquely enough to keep depth
 // while the lobes stay apart and clear of the tetrahedron edges. The last frame is also saved as <output without extension>_final.png.
 //
+// The exact method runs in double or long double (precision argument: auto, double or long). auto
+// picks double up to N = 190 and long double beyond; see the precision guide in sym_dynamics.h
+// (errors stay invisible up to N ~ 190 in double and ~210 in long double; marginal up to ~240).
+//
 // Usage: twisting_animation [N = 40] [output = twisting_qN.mp4] [frames = 240] [t_final / t_cat = 1]
-//                           [method = exact] [elevation = 15] [azimuth = -60]
+//                           [method = exact] [elevation = 15] [azimuth = -60] [precision = auto]
 #include<algorithm>
 #include<chrono>
 #include<cmath>
@@ -47,6 +51,12 @@ int main(int argc, char **argv) {
     const std::string method = argc > 5 ? argv[5] : "exact";
     const double elevation = argc > 6 ? std::stod(argv[6]) : 15;
     const double azimuth = argc > 7 ? std::stod(argv[7]) : -60;
+    const std::string precision = argc > 8 ? argv[8] : "auto";
+    if (precision != "auto" && precision != "double" && precision != "long") {
+        std::cerr << "Unknown precision " << precision << " (use auto, double or long)" << std::endl;
+        return 1;
+    }
+    const bool long_double = precision == "long" || (precision == "auto" && N > 190);
     if (method != "exact" && method != "pauli" && method != "qmean" && method != "qraw") {
         std::cerr << "Unknown method " << method << " (use exact, pauli, qmean or qraw)" << std::endl;
         return 1;
@@ -63,8 +73,13 @@ int main(int argc, char **argv) {
     std::cout << std::format("N = {}, t_final = {:.4g} ({:.3g} t_cat), {} frames, method {}", N, t_final, fraction, frames, method);
     if (stepping) {
         std::cout << std::format(", {} RK4 steps per frame (dt = {:.3g})", steps_per_frame, dt.real());
+    } else {
+        std::cout << (long_double ? " in long double" : " in double");
     }
     std::cout << std::endl;
+    if (!stepping && N > (long_double ? 240u : 225u)) {
+        std::cout << "Warning: beyond the precision range of the exact method (see sym_dynamics.h); watch the negativity reported below" << std::endl;
+    }
     if ((method == "qraw" || method == "qmean") && N > 45) {
         std::cout << "Warning: tetrahedral-frame evolutions lose accuracy from N ~ 50; watch the negativity reported below" << std::endl;
     }
@@ -72,6 +87,13 @@ int main(int argc, char **argv) {
     Eigen::Matrix2cd plus_x;
     plus_x << 0.5, 0.5, 0.5, 0.5;
     const SymQTensor chi0 = pauli_orbits_product(plus_x, N);
+    // Real Pauli orbits for the exact method, in the chosen precision
+    Eigen::Tensor<double, 3> chi0_double;
+    Eigen::Tensor<long double, 3> chi0_long;
+    if (!stepping) {
+        if (long_double) chi0_long = pauli_orbits_product_hermitian<long double>(plus_x, N);
+        else chi0_double = pauli_orbits_product_hermitian<double>(plus_x, N);
+    }
     // Raw orbit sums add up to 2^N; divide for display so the colorbar shows the measurement probabilities
     const double to_probability = std::pow(2.0, -static_cast<double>(N));
     // State equation d rho/dt = -i[H, rho]: the Heisenberg generators with coupling -1/N
@@ -124,8 +146,12 @@ int main(int argc, char **argv) {
                 v += (k1 + k2 * std::complex<double>(2) + k3 * std::complex<double>(2) + k4) * (dt / 6.0);
             }
             q = to_sym_Q(v);
+        } else if (long_double) {
+            const long double t_long = f * (std::numbers::pi_v<long double> * N / 8 * fraction / (frames - 1));
+            const Eigen::Tensor<long double, 3> q_long = sym_Q_from_pauli_orbits(pauli_orbits_twisting_exact(chi0_long, 1.0L / N, t_long));
+            q = q_long.cast<double>().cast<std::complex<double>>();
         } else {
-            q = sym_Q_from_pauli_orbits(pauli_orbits_twisting_exact(chi0, coupling, t));
+            q = sym_Q_from_pauli_orbits(pauli_orbits_twisting_exact(chi0_double, coupling, t)).cast<std::complex<double>>();
         }
         evolve_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         t0 = std::chrono::steady_clock::now();

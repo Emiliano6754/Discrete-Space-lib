@@ -146,6 +146,77 @@ int main() {
         check(drift < 1e-11, std::format("N={} norm drift {:.2e}", N, drift));
     }
 
+    std::cout << "Real Pauli orbits in double and long double" << std::endl;
+    auto to_complex = [](auto const &real) {
+        SymQTensor c(real.dimensions());
+        for (Eigen::Index i = 0; i < real.size(); i++) c.data()[i] = Complex(static_cast<double>(real.data()[i]), 0);
+        return c;
+    };
+    worst = 0;
+    for (int N = 1; N <= 8; N++) {
+        const double c = 1.0 / N, t = 0.7 + 0.4 * N;
+        const auto rho = random_hermitian(N, rng);
+        const Eigen::VectorXd h = twisting_diagonal(N, c);
+        Eigen::VectorXcd u(1 << N);
+        for (int j = 0; j < (1 << N); j++) u[j] = std::polar(1.0, -t * h[j]);
+        const Eigen::MatrixXcd evolved = u.asDiagonal() * rho * u.conjugate().asDiagonal();
+        const auto chi = pauli_orbits_from_operator(rho);
+        const auto chi_ref = pauli_orbits_from_operator(evolved);
+        const auto q_ref = sym_Q_from_operator(evolved);
+        const Eigen::Tensor<double, 3> chi_d = chi.real();
+        const Eigen::Tensor<long double, 3> chi_l = chi_d.cast<long double>();
+        const auto ev_d = pauli_orbits_twisting_exact(chi_d, c, t);
+        const auto ev_l = pauli_orbits_twisting_exact(chi_l, 1.0L / N, 0.7L + 0.4L * N);
+        const double e_d = relative_error(to_complex(ev_d), chi_ref), e_l = relative_error(to_complex(ev_l), chi_ref);
+        const double eq_d = relative_error(to_complex(sym_Q_from_pauli_orbits(ev_d)), q_ref);
+        const double eq_l = relative_error(to_complex(sym_Q_from_pauli_orbits(ev_l)), q_ref);
+        worst = std::max({worst, e_d, e_l, eq_d, eq_l});
+        check(std::max({e_d, e_l, eq_d, eq_l}) < 1e-12, std::format("N={} real exact/conversion: {:.2e} {:.2e} {:.2e} {:.2e}", N, e_d, e_l, eq_d, eq_l));
+    }
+    std::cout << std::format("  real exact evolution and conversion match the dense results in both precisions (worst {:.2e})", worst) << std::endl;
+
+    worst = 0;
+    for (int N : {1, 3, 6, 50}) {
+        const Eigen::MatrixXcd A = random_hermitian(1, rng);
+        const Eigen::Matrix2cd site = A;
+        const auto ref = pauli_orbits_product(site, N);
+        const double e_d = relative_error(to_complex(pauli_orbits_product_hermitian<double>(site, N)), ref);
+        const double e_l = relative_error(to_complex(pauli_orbits_product_hermitian<long double>(site, N)), ref);
+        worst = std::max({worst, e_d, e_l});
+        check(e_d < 1e-12 && e_l < 1e-12, std::format("N={} pauli_orbits_product_hermitian {:.2e} {:.2e}", N, e_d, e_l));
+    }
+    std::cout << std::format("  pauli_orbits_product_hermitian matches pauli_orbits_product (worst {:.2e})", worst) << std::endl;
+    bool threw = false;
+    try {
+        Eigen::Matrix2cd not_hermitian;
+        not_hermitian << 1, 2, 0, 1;
+        pauli_orbits_product_hermitian<double>(not_hermitian, 3);
+    } catch (std::invalid_argument const &) {
+        threw = true;
+    }
+    check(threw, "non-Hermitian site rejected");
+
+    {
+        // N = 150: double and long double differ by about the double error (~2e-6 in the precision guide)
+        const int N = 150;
+        Eigen::Matrix2cd plus;
+        plus << 0.5, 0.5, 0.5, 0.5;
+        const auto q_d = sym_Q_from_pauli_orbits(pauli_orbits_twisting_exact(pauli_orbits_product_hermitian<double>(plus, N), 1.0 / N, 0.6 * M_PI * N / 8));
+        const auto chi_l0 = pauli_orbits_product_hermitian<long double>(plus, N);
+        const auto chi_l = pauli_orbits_twisting_exact(chi_l0, 1.0L / N, 0.6L * 3.14159265358979323846264338327950288L * N / 8);
+        const auto q_l = sym_Q_from_pauli_orbits(chi_l);
+        long double diff = 0, scale = 0, change = 0;
+        sym_space_loop(N, [&](int m, int n, int k) {
+            diff = std::max(diff, std::abs(q_l(m, n, k) - static_cast<long double>(q_d(m, n, k))));
+            scale = std::max(scale, std::abs(q_l(m, n, k)));
+            change = std::max(change, std::abs(chi_l(m, n, k) - chi_l0(m, n, k)));
+        });
+        const double relative = static_cast<double>(diff / scale);
+        std::cout << std::format("  N=150: double vs long double sym Q differ by {:.2e} of the peak", relative) << std::endl;
+        check(relative > 1e-9 && relative < 1e-4, std::format("N=150 double vs long double {:.2e}", relative));
+        check(change > 0, "the evolution changes the state");
+    }
+
     if (failures > 0) {
         std::cout << failures << " checks FAILED" << std::endl;
         return EXIT_FAILURE;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <concepts>
 #include <utility>
 #include <cstdint>
 #include <limits>
@@ -52,8 +53,14 @@ Eigen::Tensor<Integer,3> get_gmnk_exact(unsigned N, unsigned p, unsigned q, unsi
 
 // Apply sum_a g_b(a) input(a) to raw orbit sums. normalize=true includes
 // 2^-N, giving an involution. Padding is ignored and returned as zero.
+// Implemented with the cached normalized Kravchuk transforms of orbit_transforms.h
+// (apply_letter_pair_hadamard) on normalized orbit coordinates.
 Eigen::Tensor<double,3> gmnk_transform(const Eigen::Tensor<double,3>& input,
                                        bool normalize=false);
+// The same transform in a chosen floating type (double and long double)
+template<std::floating_point Real>
+Eigen::Tensor<Real,3> gmnk_transform(const Eigen::Tensor<Real,3>& input,
+                                     bool normalize=false);
 
 namespace gmnk_detail {
 // Count the two choices t=0,1 per site. The three mode increments

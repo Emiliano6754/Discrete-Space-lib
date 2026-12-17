@@ -42,35 +42,12 @@ SymQTensor sym_Q_pauli_evolution(const SymQTensor& q, unsigned alpha,
 }
 
 // ---------------------------------------------------------------------------
-// Orbit coordinates
+// Tetrahedral frame (approach B and the original raw-sum generator)
 // ---------------------------------------------------------------------------
 
 namespace {
 
-using Slots = std::array<int, 4>;
-
-// Grid index of four letter counts, inverse of tetra_detail::counts: letters 1 and 3 add to n, 2 and 3 to
-// m, 1 and 2 to k. For Pauli orbits the letters are (I, X, Z, Y); for tetrahedral samples (00, 01, 10, 11)
-std::array<int, 3> grid_index(Slots const &s) {
-    return {s[2] + s[3], s[1] + s[3], s[1] + s[2]};
-}
-
-long double log_multiplicity(int N, Slots const &s) {
-    long double value = std::lgamma(static_cast<long double>(N) + 1);
-    for (int c : s) {
-        value -= std::lgamma(static_cast<long double>(c) + 1);
-    }
-    return value;
-}
-
-double scaling_exponent(OrbitScaling scaling) {
-    switch (scaling) {
-        case OrbitScaling::RawSum:     return 0;
-        case OrbitScaling::Normalized: return 0.5;
-        case OrbitScaling::Mean:       return 1;
-    }
-    return 0;
-}
+using Slots = OrbitCounts;
 
 // a!/b! for nearby a, b (exact product of the few factors in between)
 long double factorial_ratio(int a, int b) {
@@ -80,71 +57,13 @@ long double factorial_ratio(int a, int b) {
     return ratio;
 }
 
-// Collective one-site action sum_ab E(a,b) x_a d_b (eq. shift) on orbit coordinates scaled by M^-gamma.
-// In raw sums a move b -> a has weight r_b; scaling multiplies it by (M_r / M_r')^gamma = ((r_a+1)/r_b)^gamma
-SymQTensor collective_scaled(const SymQTensor &in, int N, const Matrix &E, double gamma) {
-    SymQTensor out(in.dimensions());
-    out.setZero();
-    sym_space_loop(N, [&](int m, int n, int k) {
-        const auto r = counts(N, m, n, k);
-        const Complex value = in(m, n, k);
-        if (value == Complex{}) return;
-        for (int b = 0; b < 4; ++b) {
-            if (!r[b]) continue;
-            for (int a = 0; a < 4; ++a) {
-                if (E(a, b) == Complex{}) continue;
-                // gamma is 0, 1/2 or 1: avoid pow in the inner loop
-                double weight = r[b];
-                if (a != b) {
-                    if (gamma == 0.5) weight = std::sqrt(r[b] * (r[a] + 1.0));
-                    else if (gamma == 1) weight = r[a] + 1.0;
-                }
-                Slots target = r;
-                --target[b];
-                ++target[a];
-                const auto [m2, n2, k2] = grid_index(target);
-                out(m2, n2, k2) += E(a, b) * weight * value;
-            }
-        }
-    });
-    return out;
-}
-
 } // namespace
 
-SymQTensor scale_orbits(const SymQTensor &raw, OrbitScaling scaling) {
-    const int N = qubits(raw);
-    const double gamma = scaling_exponent(scaling);
-    SymQTensor out(raw.dimensions());
-    out.setZero();
-    sym_space_loop(N, [&](int m, int n, int k) {
-        out(m, n, k) = raw(m, n, k) * static_cast<double>(std::exp(-gamma * log_multiplicity(N, counts(N, m, n, k))));
-    });
-    return out;
-}
-
-SymQTensor unscale_orbits(const SymQTensor &scaled, OrbitScaling scaling) {
-    const int N = qubits(scaled);
-    const double gamma = scaling_exponent(scaling);
-    SymQTensor out(scaled.dimensions());
-    out.setZero();
-    sym_space_loop(N, [&](int m, int n, int k) {
-        out(m, n, k) = scaled(m, n, k) * static_cast<double>(std::exp(gamma * log_multiplicity(N, counts(N, m, n, k))));
-    });
-    return out;
-}
-
-// ---------------------------------------------------------------------------
-// Tetrahedral frame (approach B and the original raw-sum generator)
-// ---------------------------------------------------------------------------
-
 SymQTensor sym_Q_twisting_heisenberg(const SymQTensor &b, double coupling, OrbitScaling scaling) {
-    const int N = qubits(b);
-    const double gamma = scaling_exponent(scaling);
     const Matrix &L = frame().zleft;
     // For Hermitian projectors, duals and Z, right multiplication is conj(L)
-    auto commutator = collective_scaled(b, N, L - L.conjugate(), gamma);
-    return collective_scaled(commutator, N, L + L.conjugate(), gamma) * (imaginary * coupling);
+    auto commutator = collective_action(b, L - L.conjugate(), scaling);
+    return collective_action(commutator, L + L.conjugate(), scaling) * (imaginary * coupling);
 }
 
 // ---------------------------------------------------------------------------
@@ -187,7 +106,7 @@ SymQTensor pauli_orbits_product(const Eigen::Matrix2cd &site, unsigned int n_qub
     chi.setZero();
     sym_space_loop(N, [&](int p, int q, int r) {
         const auto s = counts(N, p, q, r);
-        Complex log_value = static_cast<double>(log_multiplicity(N, s));
+        Complex log_value = static_cast<double>(log_orbit_multiplicity(N, s));
         for (int l = 0; l < 4; ++l) {
             if (!s[l]) continue;
             if (t[l] == Complex{}) return;
@@ -198,16 +117,7 @@ SymQTensor pauli_orbits_product(const Eigen::Matrix2cd &site, unsigned int n_qub
     return chi;
 }
 
-SymQTensor sym_Q_from_pauli_orbits(const SymQTensor &chi) {
-    const int N = qubits(chi);
-    Eigen::Tensor<double, 3> re = chi.real(), im = chi.imag();
-    const Eigen::Tensor<double, 3> q_re = characteristic_symQ(N, 0, re);
-    const Eigen::Tensor<double, 3> q_im = characteristic_symQ(N, 0, im);
-    SymQTensor q(chi.dimensions());
-    q.setZero();
-    sym_space_loop(N, [&](int m, int n, int k) { q(m, n, k) = Complex(q_re(m, n, k), q_im(m, n, k)); });
-    return q;
-}
+// sym_Q_from_pauli_orbits: see the precision-templated cores at the end of this file
 
 namespace {
 
@@ -246,7 +156,7 @@ std::vector<MonomialTerm> twisting_terms(int N) {
 
 SymQTensor pauli_orbits_twisting_heisenberg(const SymQTensor &b, double coupling, OrbitScaling scaling) {
     const int N = qubits(b);
-    const double gamma = scaling_exponent(scaling);
+    const double gamma = scaling == OrbitScaling::RawSum ? 0.0 : scaling == OrbitScaling::Normalized ? 0.5 : 1.0;
     const auto terms = twisting_terms(N);
     SymQTensor out(b.dimensions());
     out.setZero();
@@ -274,95 +184,210 @@ SymQTensor pauli_orbits_twisting_heisenberg(const SymQTensor &b, double coupling
                 for (int l = 0; l < 4; ++l) ratio *= factorial_ratio(s2[l], s[l]);
                 factor *= gamma == 1 ? ratio : std::sqrt(ratio);
             }
-            const auto [p2, q2, r2] = grid_index(s2);
+            const auto [p2, q2, r2] = orbit_grid_index(s2);
             out(p2, q2, r2) += static_cast<double>(factor) * value;
         }
     });
     return out * Complex(-4 * coupling);
 }
 
+SymQTensor pauli_orbits_twisting_heisenberg_collective(const SymQTensor &b, double coupling, OrbitScaling scaling) {
+    const Matrix left = pauli_left_multiplication(2), right = pauli_right_multiplication(2);
+    // i c (V(l)^2 - V(r)^2) = i c V(l - r) V(l + r), since left and right multiplications commute
+    auto anticommutator = collective_action(b, left + right, scaling);
+    return collective_action(anticommutator, left - right, scaling) * (imaginary * coupling);
+}
+
+// ---------------------------------------------------------------------------
+// Collective Hamiltonians
+// ---------------------------------------------------------------------------
+
+SymQTensor pauli_orbits_collective_heisenberg(const SymQTensor &b, CollectiveHamiltonian const &H, OrbitScaling scaling) {
+    SymQTensor out(b.dimensions());
+    out.setZero();
+    std::array<Matrix, 3> left, right;
+    for (int a = 0; a < 3; ++a) {
+        left[a] = pauli_left_multiplication(a);
+        right[a] = pauli_right_multiplication(a);
+    }
+    for (int a = 0; a < 3; ++a) {
+        // i c [S_a, B] = i c V(l_a - r_a) B
+        if (H.linear[a] != 0) out += collective_action(b, left[a] - right[a], scaling) * (imaginary * H.linear[a]);
+    }
+    for (int a = 0; a < 3; ++a) {
+        for (int c = 0; c < 3; ++c) {
+            const double q = H.quadratic[a][c];
+            if (q == 0) continue;
+            if (a == c) {
+                // S_a^2 B - B S_a^2 = V(l_a - r_a) V(l_a + r_a) B, since left and right actions commute
+                out += collective_action(collective_action(b, left[a] + right[a], scaling), left[a] - right[a], scaling) * (imaginary * q);
+            } else {
+                // S_a S_c B - B S_a S_c = V(l_a) V(l_c) B - V(r_c) V(r_a) B
+                const SymQTensor lhs = collective_action(collective_action(b, left[c], scaling), left[a], scaling);
+                const SymQTensor rhs = collective_action(collective_action(b, right[a], scaling), right[c], scaling);
+                out += (lhs - rhs) * (imaginary * q);
+            }
+        }
+    }
+    return out;
+}
+
+SymQTensor pauli_orbits_rk4_step(const SymQTensor &chi, CollectiveHamiltonian const &H, double dt, OrbitScaling scaling) {
+    // State equation: the Heisenberg generator of -H
+    CollectiveHamiltonian minus = H;
+    for (int a = 0; a < 3; ++a) {
+        minus.linear[a] = -H.linear[a];
+        for (int c = 0; c < 3; ++c) minus.quadratic[a][c] = -H.quadratic[a][c];
+    }
+    auto rhs = [&](SymQTensor const &v) { return pauli_orbits_collective_heisenberg(v, minus, scaling); };
+    const Complex h = dt;
+    const SymQTensor k1 = rhs(chi);
+    const SymQTensor k2 = rhs(chi + k1 * (h / 2.0));
+    const SymQTensor k3 = rhs(chi + k2 * (h / 2.0));
+    const SymQTensor k4 = rhs(chi + k3 * h);
+    return chi + (k1 + k2 * Complex(2) + k3 * Complex(2) + k4) * (h / 6.0);
+}
+
+// ---------------------------------------------------------------------------
+// Evolutions diagonal in matrix units, and the conversion to sym Q
+// ---------------------------------------------------------------------------
+// Both cores work on normalized orbit coordinates, as separate real tensors so that the floating type
+// can be chosen. Every change of letters is then an orthogonal normalized Kravchuk transform.
+
 namespace {
 
-// Left and right multiplication by Z on the Pauli letters (I, X, Z, Y), entries (destination, source)
-std::pair<Matrix, Matrix> pauli_z_multiplications() {
-    Matrix left = Matrix::Zero(), right = Matrix::Zero();
-    left(2, 0) = 1;  left(0, 2) = 1;            // ZI = Z, ZZ = I
-    left(3, 1) = imaginary; left(1, 3) = -imaginary; // ZX = iY, ZY = -iX
-    right(2, 0) = 1; right(0, 2) = 1;           // IZ = Z, ZZ = I
-    right(3, 1) = -imaginary; right(1, 3) = imaginary; // XZ = -iY, YZ = iX
-    return {left, right};
+// Pauli (I, X, Z, Y) -> matrix units: (00, 11) = (I + Z, I - Z) and (01, 10) = (X - iY, X + iY), both
+// sqrt2 (1,1;1,-1)/sqrt2 applied to (I, Z) and (X, -iY). The sqrt2 factors cancel on the way back.
+// Slots keep their position while their letters change: (I, X, Z, Y) -> (00, 01, 11, 10)
+template<class Real>
+void matrix_unit_diagonal_core(Eigen::Tensor<Real, 3> &re, Eigen::Tensor<Real, 3> &im, MatrixUnitFactor<Real> const &factor) {
+    const int N = orbit_tensor_qubits(re.dimensions());
+    auto phase_y = [&](int sign) { // Multiply by (sign i)^(count in slot 3)
+        sym_space_loop(N, [&](int m, int n, int k) {
+            const auto s = counts(N, m, n, k);
+            for (int r = 0; r < s[3] % 4; ++r) {
+                const Real a = re(m, n, k), b = im(m, n, k);
+                re(m, n, k) = -sign * b;
+                im(m, n, k) = sign * a;
+            }
+        });
+    };
+    phase_y(-1);
+    for (auto *a : {&re, &im}) { apply_letter_pair_hadamard(*a, 0, 2); apply_letter_pair_hadamard(*a, 1, 3); }
+    sym_space_loop(N, [&](int m, int n, int k) {
+        const std::complex<Real> f = factor(counts(N, m, n, k));
+        const Real a = re(m, n, k), b = im(m, n, k);
+        re(m, n, k) = a * f.real() - b * f.imag();
+        im(m, n, k) = a * f.imag() + b * f.real();
+    });
+    // Back: the normalized pair transforms are involutions
+    for (auto *a : {&re, &im}) { apply_letter_pair_hadamard(*a, 1, 3); apply_letter_pair_hadamard(*a, 0, 2); }
+    phase_y(1);
+}
+
+// Raw Pauli orbit sums -> raw sym Q, as characteristic_symQ: weights 3^(-weight/2), then gmnk_transform
+template<class Real>
+Eigen::Tensor<Real, 3> pauli_to_sym_Q_core(Eigen::Tensor<Real, 3> chi) {
+    const int N = orbit_tensor_qubits(chi.dimensions());
+    std::vector<Real> weight(N + 1);
+    weight[0] = 1;
+    const Real inv_sqrt3 = Real(1) / std::sqrt(Real(3));
+    for (int w = 1; w <= N; ++w) weight[w] = weight[w - 1] * inv_sqrt3;
+    sym_space_loop(N, [&](int m, int n, int k) {
+        const auto s = counts(N, m, n, k);
+        chi(m, n, k) *= weight[s[1] + s[2] + s[3]];
+    });
+    return gmnk_transform<Real>(chi, true);
+}
+
+// Phase of twisting, exp(-i t c (z_L^2 - z_R^2)) on matrix-unit counts (00, 01, 11, 10)
+template<class Real>
+MatrixUnitFactor<Real> twisting_factor(Real coupling, Real t) {
+    return [coupling, t](OrbitCounts const &s) {
+        const Real z_left = Real((s[0] + s[1]) - (s[2] + s[3]));
+        const Real z_right = Real((s[0] + s[3]) - (s[1] + s[2]));
+        return std::polar(Real(1), -coupling * t * (z_left * z_left - z_right * z_right));
+    };
 }
 
 } // namespace
 
-SymQTensor pauli_orbits_twisting_heisenberg_collective(const SymQTensor &b, double coupling, OrbitScaling scaling) {
-    const int N = qubits(b);
-    const double gamma = scaling_exponent(scaling);
-    const auto [left, right] = pauli_z_multiplications();
-    // i c (V(l)^2 - V(r)^2) = i c V(l - r) V(l + r), since left and right multiplications commute
-    auto anticommutator = collective_scaled(b, N, left + right, gamma);
-    return collective_scaled(anticommutator, N, left - right, gamma) * (imaginary * coupling);
+SymQTensor pauli_orbits_matrix_unit_diagonal(const SymQTensor &chi, MatrixUnitFactor<double> const &factor) {
+    Eigen::Tensor<double, 3> re = scale_orbits(Eigen::Tensor<double, 3>(chi.real()), OrbitScaling::Normalized);
+    Eigen::Tensor<double, 3> im = scale_orbits(Eigen::Tensor<double, 3>(chi.imag()), OrbitScaling::Normalized);
+    matrix_unit_diagonal_core(re, im, factor);
+    re = unscale_orbits(re, OrbitScaling::Normalized);
+    im = unscale_orbits(im, OrbitScaling::Normalized);
+    SymQTensor out(chi.dimensions());
+    for (Eigen::Index i = 0; i < out.size(); ++i) out.data()[i] = Complex(re.data()[i], im.data()[i]);
+    return out;
 }
 
 SymQTensor pauli_orbits_twisting_exact(const SymQTensor &chi, double coupling, double t) {
-    const int N = qubits(chi);
-    std::vector<Eigen::MatrixXd> kravchuk(N + 1);
-    for (int k = 0; k <= N; ++k) kravchuk[k] = normalized_kravchuk_table(k);
-
-    // Work in normalized coordinates, where the per-pair changes are orthogonal. Slots keep their
-    // position in counts() while their letters change: (I, X, Z, Y) -> (00, 01, 11, 10)
-    SymQTensor work = scale_orbits(chi, OrbitScaling::Normalized);
-    auto at = [&](Slots const &s) -> Complex& {
-        const auto [m, n, k] = grid_index(s);
-        return work(m, n, k);
-    };
-    auto for_each_slots = [&](auto &&f) {
-        sym_space_loop(N, [&](int m, int n, int k) { f(counts(N, m, n, k)); });
-    };
-    auto phase_y = [&](Complex unit) { // Multiply by unit^(count in slot 3)
-        for_each_slots([&](Slots const &s) { at(s) *= std::pow(unit, s[3]); });
-    };
-    // Normalized symmetric power of (1,1;1,-1)/sqrt2 on the letter pair (first, second): the vector over
-    // j = count of second is mapped to x = count of the second output letter
-    Eigen::VectorXcd line, mapped;
-    auto pair_transform = [&](int first, int second) {
-        const int spect_a = first == 0 ? 1 : 0, spect_b = first == 0 ? 3 : 2;
-        for (int a = 0; a <= N; ++a) {
-            for (int b = 0; a + b <= N; ++b) {
-                const int total = N - a - b;
-                Slots s{};
-                s[spect_a] = a;
-                s[spect_b] = b;
-                line.resize(total + 1);
-                for (int j = 0; j <= total; ++j) {
-                    s[first] = total - j;
-                    s[second] = j;
-                    line[j] = at(s);
-                }
-                mapped = kravchuk[total].cast<Complex>() * line;
-                for (int x = 0; x <= total; ++x) {
-                    s[first] = total - x;
-                    s[second] = x;
-                    at(s) = mapped[x];
-                }
-            }
-        }
-    };
-
-    // Pauli -> matrix units: (00, 11) = (I + Z, I - Z) and (01, 10) = (X - iY, X + iY), both
-    // sqrt2 (1,1;1,-1)/sqrt2 applied to (I, Z) and (X, -iY). The sqrt2 factors cancel on the way back
-    phase_y(-imaginary);
-    pair_transform(0, 2);
-    pair_transform(1, 3);
-    // Slots are now (00, 01, 11, 10): z_L counts row bits, z_R column bits
-    for_each_slots([&](Slots const &s) {
-        const double z_left = (s[0] + s[1]) - (s[2] + s[3]);
-        const double z_right = (s[0] + s[3]) - (s[1] + s[2]);
-        at(s) *= std::polar(1.0, -coupling * t * (z_left * z_left - z_right * z_right));
-    });
-    // Back: the normalized pair transforms are involutions
-    pair_transform(1, 3);
-    pair_transform(0, 2);
-    phase_y(imaginary);
-    return unscale_orbits(work, OrbitScaling::Normalized);
+    return pauli_orbits_matrix_unit_diagonal(chi, twisting_factor(coupling, t));
 }
+
+SymQTensor sym_Q_from_pauli_orbits(const SymQTensor &chi) {
+    const auto q_re = pauli_to_sym_Q_core(Eigen::Tensor<double, 3>(chi.real()));
+    const auto q_im = pauli_to_sym_Q_core(Eigen::Tensor<double, 3>(chi.imag()));
+    SymQTensor q(chi.dimensions());
+    for (Eigen::Index i = 0; i < q.size(); ++i) q.data()[i] = Complex(q_re.data()[i], q_im.data()[i]);
+    return q;
+}
+
+template<std::floating_point Real>
+Eigen::Tensor<Real, 3> pauli_orbits_product_hermitian(const Eigen::Matrix2cd &site, unsigned int n_qubits) {
+    if ((site - site.adjoint()).norm() > 1e-12 * std::max(1.0, site.norm()))
+        throw std::invalid_argument("pauli_orbits_product_hermitian: the site operator is not Hermitian");
+    Eigen::Matrix2cd X, Y, Z;
+    X << 0, 1, 1, 0;
+    Y << 0, -imaginary, imaginary, 0;
+    Z << 1, 0, 0, -1;
+    // Letters (I, X, Z, Y); real for a Hermitian site, possibly negative, so carry signs separately
+    const std::array<double, 4> t{site.trace().real(), (site * X).trace().real(), (site * Z).trace().real(), (site * Y).trace().real()};
+    const int N = static_cast<int>(n_qubits);
+    Eigen::Tensor<Real, 3> chi(N + 1, N + 1, N + 1);
+    chi.setZero();
+    sym_space_loop(N, [&](int p, int q, int r) {
+        const auto s = counts(N, p, q, r);
+        long double log_value = log_orbit_multiplicity(N, s);
+        int sign = 1;
+        for (int l = 0; l < 4; ++l) {
+            if (!s[l]) continue;
+            if (t[l] == 0) return;
+            log_value += s[l] * std::log(std::abs(static_cast<long double>(t[l])));
+            if (t[l] < 0 && s[l] % 2) sign = -sign;
+        }
+        chi(p, q, r) = Real(sign * std::exp(log_value));
+    });
+    return chi;
+}
+
+template<std::floating_point Real>
+Eigen::Tensor<Real, 3> pauli_orbits_matrix_unit_diagonal(const Eigen::Tensor<Real, 3> &chi, MatrixUnitFactor<Real> const &factor) {
+    Eigen::Tensor<Real, 3> re = scale_orbits(chi, OrbitScaling::Normalized);
+    Eigen::Tensor<Real, 3> im(chi.dimensions());
+    im.setZero();
+    matrix_unit_diagonal_core(re, im, factor);
+    return unscale_orbits(re, OrbitScaling::Normalized);
+}
+
+template<std::floating_point Real>
+Eigen::Tensor<Real, 3> pauli_orbits_twisting_exact(const Eigen::Tensor<Real, 3> &chi, std::type_identity_t<Real> coupling,
+                                                   std::type_identity_t<Real> t) {
+    return pauli_orbits_matrix_unit_diagonal<Real>(chi, twisting_factor<Real>(coupling, t));
+}
+
+template<std::floating_point Real>
+Eigen::Tensor<Real, 3> sym_Q_from_pauli_orbits(const Eigen::Tensor<Real, 3> &chi) {
+    return pauli_to_sym_Q_core(chi);
+}
+
+template Eigen::Tensor<double, 3> pauli_orbits_product_hermitian<double>(const Eigen::Matrix2cd &, unsigned int);
+template Eigen::Tensor<long double, 3> pauli_orbits_product_hermitian<long double>(const Eigen::Matrix2cd &, unsigned int);
+template Eigen::Tensor<double, 3> pauli_orbits_twisting_exact<double>(const Eigen::Tensor<double, 3> &, double, double);
+template Eigen::Tensor<long double, 3> pauli_orbits_twisting_exact<long double>(const Eigen::Tensor<long double, 3> &, long double, long double);
+template Eigen::Tensor<double, 3> sym_Q_from_pauli_orbits<double>(const Eigen::Tensor<double, 3> &);
+template Eigen::Tensor<long double, 3> sym_Q_from_pauli_orbits<long double>(const Eigen::Tensor<long double, 3> &);
+template Eigen::Tensor<double, 3> pauli_orbits_matrix_unit_diagonal<double>(const Eigen::Tensor<double, 3> &, MatrixUnitFactor<double> const &);
+template Eigen::Tensor<long double, 3> pauli_orbits_matrix_unit_diagonal<long double>(const Eigen::Tensor<long double, 3> &, MatrixUnitFactor<long double> const &);

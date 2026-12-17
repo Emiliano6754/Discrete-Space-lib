@@ -77,6 +77,7 @@ add_library(discrete_space STATIC
     src/star_product.cpp
     src/sym_Q.cpp
     src/sym_dynamics.cpp
+    src/orbit_transforms.cpp
     src/sym_function.cpp
     # Formerly StabilizerStates
     src/graph.cpp
