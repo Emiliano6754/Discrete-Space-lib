@@ -113,7 +113,7 @@ if(DS_WITH_VIZ)
 
         # Plots of functions on the symmetric space. VTK stays private: the public headers
         # (sym_plot.h, sym_plot_styles.h) hold no VTK types
-        add_library(discrete_space_viz STATIC src/sym_plot.cpp)
+        add_library(discrete_space_viz STATIC src/sym_plot.cpp src/sym_animation.cpp)
         target_link_libraries(discrete_space_viz PUBLIC discrete_space PRIVATE ${VTK_LIBRARIES})
         vtk_module_autoinit(TARGETS discrete_space_viz MODULES ${VTK_LIBRARIES})
         add_library(DiscreteSpace::discrete_space_viz ALIAS discrete_space_viz)
@@ -163,5 +163,9 @@ if(DS_BUILD_TESTS)
         target_link_libraries(test_sym_plot PRIVATE discrete_space_viz ${VTK_LIBRARIES})
         vtk_module_autoinit(TARGETS test_sym_plot MODULES ${VTK_LIBRARIES})
         add_test(NAME test_sym_plot COMMAND test_sym_plot "${CMAKE_CURRENT_BINARY_DIR}/plots")
+
+        add_executable(test_animation tests/test_animation.cpp)
+        target_link_libraries(test_animation PRIVATE discrete_space_viz)
+        add_test(NAME test_animation COMMAND test_animation "${CMAKE_CURRENT_BINARY_DIR}/plots")
     endif()
 endif()
