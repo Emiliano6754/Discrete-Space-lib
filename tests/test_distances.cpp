@@ -13,6 +13,7 @@
 #include<displaced_Qfunc.h>
 #include<states.h>
 #include<sym_space.h>
+#include<sym_Q.h>
 
 using cd = std::complex<double>;
 static int failures = 0;

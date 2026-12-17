@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include "sym_dynamics.h"
 
 using Matrix = Eigen::MatrixXcd;
 using Complex = std::complex<double>;

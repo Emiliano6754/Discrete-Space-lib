@@ -402,52 +402,6 @@ void get_Gfunc(const unsigned int &n_qubits, const unsigned int &qubitstate_size
     });
 }
 
-// Returns the symmetrized Q function for a given state (specified by its Q function)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc) {
-    Eigen::Tensor<double, 3> symQ(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    symQ.setZero();
-
-    unsigned int halpha = 0;
-    for(unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-        halpha = std::popcount(alpha);
-        for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-            symQ(halpha, std::popcount(beta), std::popcount(alpha^beta)) += Qfunc(alpha, beta);
-        }
-    }
-    return symQ;
-}
-
-// Returns the symmetrized Q function for a given state (specified by its operational basis expansion). Assumes the state has no complex phases
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXd &state) {
-    const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-    return get_symQ(n_qubits, qubitstate_size, Qfunc);
-}
-
-// Returns the symmetrized Q function for a given state (specified by its operational basis expansion)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state) {
-    const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-    return get_symQ(n_qubits, qubitstate_size, Qfunc);
-}
-
-// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter
-Eigen::Tensor<double, 3> get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu) {
-    Eigen::Tensor<double, 3> symQ(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    get_displaced_symQ(n_qubits, qubitstate_size, Qfunc, mu, nu, symQ);
-    return symQ;
-}
-
-// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter. Stores it in symQ to avoid allocations, which must already have the right dimensions
-void get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu, Eigen::Tensor<double, 3> &symQ) {
-    symQ.setZero();
-    // The Q function of the displaced state is Q(alpha + mu, beta + nu). Qfunc is stored by columns, so alpha goes in the inner loop
-    for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-        const unsigned int hbeta = std::popcount(beta);
-        for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-            symQ(std::popcount(alpha), hbeta, std::popcount(alpha ^ beta)) += Qfunc(alpha ^ mu, beta ^ nu);
-        }
-    }
-}
-
 // Returns the squared Hellinger distance between two non-negative symmetric functions, each normalized so that its sum over (m, n, k) is 1.
 // Uses H^2 = 1 - sum sqrt(p q) = (1/2) sum (sqrt(p) - sqrt(q))^2, which can't become negative from rounding
 double hellinger_distance2(const Eigen::Tensor<double, 3> &f, const Eigen::Tensor<double, 3> &g) {

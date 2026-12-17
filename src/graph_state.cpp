@@ -3,6 +3,7 @@
 #include<sym_space.h>
 #include<discrete_math.h>
 #include<Qfunc.h>
+#include<sym_Q.h>
 
 // Creates a graph state with an empty graph of n_qubits vertices
 graph_state::graph_state(unsigned int const& n_qubits) : n_qubits(n_qubits), graph(n_qubits, false), kravchuk_symQ(n_qubits) {

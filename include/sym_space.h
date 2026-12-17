@@ -48,22 +48,6 @@ std::vector<kravchuk_exp> get_all_gmnk(unsigned int const &n_qubits);
 // Returns a const reference to the cached output of get_all_gmnk. Recomputes the cache whenever n_qubits differs from the last input
 std::vector<kravchuk_exp> const& cached_all_gmnk(unsigned int const &n_qubits);
 
-// Returns the symmetric Q function of a state given by its characteristic function, as an Eigen::Tensor. characteristic(p, q, r) is the sum of the expected values of all Pauli strings with Z weight p, X weight q and r = h(gamma + eta), including their signs
-template<typename T>
-Eigen::Tensor<double, 3> characteristic_symQ(unsigned int const &n_qubits,
-        unsigned int const & /* qubitstate_size */, const Eigen::Tensor<T, 3> &characteristic) {
-    const Eigen::Index d=Eigen::Index(n_qubits)+1;
-    for (int axis=0; axis<3; ++axis)
-        if (characteristic.dimension(axis)!=d)
-            throw std::invalid_argument("characteristic must have shape (N+1)^3");
-    Eigen::Tensor<double,3> weighted(d,d,d);
-    weighted.setZero();
-    sym_space_loop(n_qubits,[&](int p,int q,int r) {
-        weighted(p,q,r)=characteristic(p,q,r)*std::pow(1/std::sqrt(3.),(p+q+r)/2);
-    });
-    return gmnk_transform(weighted,true);
-}
-
 // Returns the P function of S•v evaluated in (m, n, k), assuming v is normalized
 inline double Sv_Pfunc(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::Vector3d &v, const unsigned int &m, const unsigned int &n, const unsigned int &k) {
     return std::sqrt(3.0) * (n_qubits - 2.0 * (m * v(0) + n * v(1) + k * v(2) ) ) / qubitstate_size;
@@ -132,21 +116,6 @@ Eigen::Tensor<double, 3> get_Gfunc(const unsigned int &n_qubits, const unsigned 
 // Returns the Gaussian envelope of the state SymQ in Gfunc
 void get_Gfunc(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::Tensor<double, 3> &symQ, Eigen::Tensor<double, 3> &Gfunc);
 
-// Returns the symmetrized Q function for a given state (specified by its Q function)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc);
-
-// Returns the symmetrized Q function for a given state (specified by its operational basis expansion). Assumes the state has no complex phases
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXd &state);
-
-// Returns the symmetrized Q function for a given state (specified by its operational basis expansion)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state);
-
-// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter
-Eigen::Tensor<double, 3> get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu);
-
-// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter. Stores it in symQ to avoid allocations, which must already have the right dimensions
-void get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu, Eigen::Tensor<double, 3> &symQ);
-
 // Returns the squared Hellinger distance between two non-negative symmetric functions, each normalized so that its sum over (m, n, k) is 1
 double hellinger_distance2(const Eigen::Tensor<double, 3> &f, const Eigen::Tensor<double, 3> &g);
 
@@ -162,11 +131,6 @@ void save_sym_func(const Eigen::Tensor<T,3> &sym_func, const std::string &file_p
     } else {
         std::cout << "Could not save symmetric function in /data/" << file_path_name << std::endl;
     }
-}
-
-// Saves the symQfunc in data/symQfuncs/filename using a csv format
-inline void save_symQfunc(const Eigen::Tensor<double,3> &symQfunc, const std::string &filename) {
-    save_sym_func(symQfunc, "symQfuncs/" + filename);
 }
 
 void get_Kravchuk_expansion_Gfunc(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::Tensor<double, 3> &symQ, Eigen::Tensor<double, 3> &Gfunc, Eigen::Tensor<double, 3> &Kravchuk_exp);

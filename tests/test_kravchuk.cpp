@@ -3,6 +3,7 @@
 #include <bit>
 #include <cassert>
 #include <iostream>
+#include "sym_Q.h"
 
 using Grid=Eigen::Tensor<double,3>;
 

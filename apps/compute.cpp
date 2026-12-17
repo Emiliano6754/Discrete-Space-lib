@@ -27,6 +27,7 @@
 #include "graph.h"
 #include "graph_state.h"
 #include "graph_generator.h"
+#include "sym_Q.h"
 
 // Returns the expected value of Sx^r for a graph state given by its adjacency matrix Adj
 int exp_val_Sx_r(const unsigned int &n_qubits, const unsigned int &r, GF2N_matrix const &adj) {

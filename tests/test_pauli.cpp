@@ -13,6 +13,7 @@
 #include<Qfunc.h>
 #include<states.h>
 #include<sym_space.h>
+#include<sym_Q.h>
 
 using cd = std::complex<double>;
 using Eigen::MatrixXcd;

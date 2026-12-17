@@ -75,6 +75,8 @@ add_library(discrete_space STATIC
     src/kravchuk.cpp
     src/Pauli.cpp
     src/star_product.cpp
+    src/sym_Q.cpp
+    src/sym_dynamics.cpp
     src/sym_function.cpp
     # Formerly StabilizerStates
     src/graph.cpp
@@ -143,6 +145,7 @@ if(DS_BUILD_TESTS)
         test_pauli
         test_pauli_projection
         test_star_product
+        test_sym_Q_product
         test_sym_function
         test_graph_states
         test_graph_generator)

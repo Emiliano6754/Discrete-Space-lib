@@ -12,6 +12,7 @@
 #include<sym_space.h>
 #include "graph.h"
 #include "graph_state.h"
+#include "sym_Q.h"
 
 static int failures = 0;
 

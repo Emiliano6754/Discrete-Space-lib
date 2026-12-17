@@ -14,6 +14,7 @@
 #include<Pauli.h>
 #include<sym_space.h>
 #include<discrete_math.h>
+#include<sym_Q.h>
 
 # define M_PI           3.14159265358979323846  /* pi */
 
