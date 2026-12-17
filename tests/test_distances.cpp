@@ -1,6 +1,5 @@
 // Checks the Q function -> symmetrized Q -> G -> Hellinger distance chain, g_mnk and the maximization over H^gamma Z^mu X^nu against their definitions.
-// From DiscreteSpace/, after running build.sh (-march=native must match the library, since it sets the memory alignment Eigen uses):
-//   g++ -I ../lib/eigen -Iinclude -O2 -march=native -fopenmp -std=c++23 tests/test_distances.cpp build/libdiscrete_space.a -o build/test_distances.o && ./build/test_distances.o
+// Build and run with CMake from DiscreteSpace/: cmake -S . -B build && cmake --build build && (cd build && ctest -R test_distances --output-on-failure)
 #include<algorithm>
 #include<bit>
 #include<cmath>
@@ -14,6 +13,7 @@
 #include<displaced_Qfunc.h>
 #include<states.h>
 #include<sym_space.h>
+#include<sym_Q.h>
 
 using cd = std::complex<double>;
 static int failures = 0;
@@ -161,8 +161,8 @@ static void check_su2_characteristic(const unsigned int &N) {
     sym_space_loop(N, [&](int const &r, int const &q, int const &p) {
         characteristic(p, q, r) *= std::pow(nx, (-p + q + r) / 2) * std::pow(ny, (p + q - r) / 2) * std::pow(nz, (p - q + r) / 2);
     });
-    const Eigen::Tensor<double, 0> max_diff = (characteristic_symQ(N, size, characteristic) - get_symQ(N, size, su2_coherent_state(N, size, theta, phi))).abs().maximum();
-    check("eq. 15 N=" + std::to_string(N), max_diff(0), 0, 1e-5);
+    const double max_diff = (characteristic_symQ(N, size, characteristic).values() - get_symQ(N, size, su2_coherent_state(N, size, theta, phi)).values()).abs().maxCoeff();
+    check("eq. 15 N=" + std::to_string(N), max_diff, 0, 1e-5);
 }
 
 // H^gamma Z^mu X^nu |psi>, applying one gate at a time

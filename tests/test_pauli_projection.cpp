@@ -1,5 +1,4 @@
-// From DiscreteSpace, after build.sh:
-// g++ -O2 -march=native -fopenmp -std=c++23 -I../lib/eigen -Iinclude tests/test_pauli_projection.cpp build/libdiscrete_space.a -o /tmp/test_projection && /tmp/test_projection
+// Build and run with CMake from DiscreteSpace/: cmake -S . -B build && cmake --build build && (cd build && ctest -R test_pauli_projection --output-on-failure)
 #include "star_product.h"
 #include "Pauli.h"
 #include <Eigen/Dense>
@@ -12,6 +11,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <vector>
+#include "sym_dynamics.h"
 
 using Matrix=Eigen::MatrixXcd;
 using Complex=std::complex<double>;

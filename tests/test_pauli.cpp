@@ -1,6 +1,5 @@
 // Checks the operators in Pauli.h against their definitions, and their averages against the P functions in sym_space.h.
-// From DiscreteSpace/, after running build.sh (-march=native must match the library):
-//   g++ -I ../lib/eigen -Iinclude -O2 -march=native -fopenmp -std=c++23 tests/test_pauli.cpp build/libdiscrete_space.a -o build/test_pauli.o && ./build/test_pauli.o
+// Build and run with CMake from DiscreteSpace/: cmake -S . -B build && cmake --build build && (cd build && ctest -R test_pauli --output-on-failure)
 #include<cmath>
 #include<complex>
 #include<cstdio>
@@ -14,6 +13,7 @@
 #include<Qfunc.h>
 #include<states.h>
 #include<sym_space.h>
+#include<sym_Q.h>
 
 using cd = std::complex<double>;
 using Eigen::MatrixXcd;
@@ -111,9 +111,9 @@ int main() {
         const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(N, size, generic);
         for (unsigned int mu = 0; mu < size; mu++)
             for (unsigned int nu = 0; nu < size; nu++) {
-                const Eigen::Tensor<double, 3> expected = get_symQ(N, size, Eigen::VectorXcd(displacement_operator(N, mu, nu) * generic));
-                const Eigen::Tensor<double, 0> max_diff = (get_displaced_symQ(N, size, Qfunc, mu, nu) - expected).abs().maximum();
-                check("displaced symQ", max_diff(0));
+                const auto expected = get_symQ(N, size, Eigen::VectorXcd(displacement_operator(N, mu, nu) * generic));
+                const double max_diff = (get_displaced_symQ(N, size, Qfunc, mu, nu).values() - expected.values()).abs().maxCoeff();
+                check("displaced symQ", max_diff);
             }
     }
 

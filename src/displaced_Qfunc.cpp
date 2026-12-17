@@ -8,6 +8,7 @@
 #include "sym_space.h"
 #include "Qfunc.h"
 #include "states.h"
+#include "sym_Q.h"
 
 template <typename ThreadInitFunc, typename WorkFunc, typename CriticalFunc>
 static void for_all_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, ThreadInitFunc init_thread_vars, WorkFunc operate_symQ, CriticalFunc critical_func)

@@ -1,4 +1,6 @@
 #include "sym_space.h"
+#include<orbit_transforms.h>
+#include<array>
 #include<cmath>
 #include<complex>
 #include<bit>
@@ -402,52 +404,6 @@ void get_Gfunc(const unsigned int &n_qubits, const unsigned int &qubitstate_size
     });
 }
 
-// Returns the symmetrized Q function for a given state (specified by its Q function)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc) {
-    Eigen::Tensor<double, 3> symQ(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    symQ.setZero();
-
-    unsigned int halpha = 0;
-    for(unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-        halpha = std::popcount(alpha);
-        for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-            symQ(halpha, std::popcount(beta), std::popcount(alpha^beta)) += Qfunc(alpha, beta);
-        }
-    }
-    return symQ;
-}
-
-// Returns the symmetrized Q function for a given state (specified by its operational basis expansion). Assumes the state has no complex phases
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXd &state) {
-    const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-    return get_symQ(n_qubits, qubitstate_size, Qfunc);
-}
-
-// Returns the symmetrized Q function for a given state (specified by its operational basis expansion)
-Eigen::Tensor<double, 3> get_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::VectorXcd &state) {
-    const Eigen::MatrixXd Qfunc = pure_Qfunc_from_operational(n_qubits, qubitstate_size, state);
-    return get_symQ(n_qubits, qubitstate_size, Qfunc);
-}
-
-// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter
-Eigen::Tensor<double, 3> get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu) {
-    Eigen::Tensor<double, 3> symQ(n_qubits + 1, n_qubits + 1, n_qubits + 1);
-    get_displaced_symQ(n_qubits, qubitstate_size, Qfunc, mu, nu, symQ);
-    return symQ;
-}
-
-// Returns the symmetrized Q function of Z^mu X^nu |state> from the Q function of |state>, without recomputing the latter. Stores it in symQ to avoid allocations, which must already have the right dimensions
-void get_displaced_symQ(const unsigned int &n_qubits, const unsigned int &qubitstate_size, const Eigen::MatrixXd &Qfunc, const unsigned int &mu, const unsigned int &nu, Eigen::Tensor<double, 3> &symQ) {
-    symQ.setZero();
-    // The Q function of the displaced state is Q(alpha + mu, beta + nu). Qfunc is stored by columns, so alpha goes in the inner loop
-    for (unsigned int beta = 0; beta < qubitstate_size; beta++) {
-        const unsigned int hbeta = std::popcount(beta);
-        for (unsigned int alpha = 0; alpha < qubitstate_size; alpha++) {
-            symQ(std::popcount(alpha), hbeta, std::popcount(alpha ^ beta)) += Qfunc(alpha ^ mu, beta ^ nu);
-        }
-    }
-}
-
 // Returns the squared Hellinger distance between two non-negative symmetric functions, each normalized so that its sum over (m, n, k) is 1.
 // Uses H^2 = 1 - sum sqrt(p q) = (1/2) sum (sqrt(p) - sqrt(q))^2, which can't become negative from rounding
 double hellinger_distance2(const Eigen::Tensor<double, 3> &f, const Eigen::Tensor<double, 3> &g) {
@@ -502,55 +458,46 @@ void get_Kravchuk_expansion_Gfunc(const unsigned int &n_qubits, const unsigned i
     Kravchuk_exp = 2.0 * Nm * Nn * Nk * (linear + quadratic + cross + 1.0);
     Kravchuk_exp *= sym_space_mask(n_qubits);
 }
-Eigen::Tensor<double,3> gmnk_transform(const Eigen::Tensor<double,3>& input, bool normalize) {
-    const auto d=input.dimension(0);
-    if (d<1 || input.dimension(1)!=d || input.dimension(2)!=d)
-        throw std::invalid_argument("gmnk_transform requires a nonempty cubic tensor");
-    const int N=d-1;
-    Eigen::Tensor<double,3> work(d,d,d);
-    work.setZero();
-    // Occupations in order 00,01,10,11; omit the identity count in work.
-    const auto multiplicity=get_Rmnk(N);
-    sym_space_loop(N,[&](int m,int n,int k) {
-        int both=(m+n-k)/2;
-        work(n-both,m-both,both)=input(m,n,k)/std::sqrt(multiplicity(m,n,k));
-    });
-
-    // The two ordinary Walsh bits act on pairs (00,01),(10,11)
-    // and (00,10),(01,11). For each pair the two spectator counts
-    // determine the size of the normalized binary symmetric power.
-    Eigen::VectorXd line(d), transformed(d);
-    auto apply_pair=[&](int first,int second,int a,int b) {
-        std::array<int,4> counts{};
-        for (int total=0; total<=N; ++total) {
-            const auto U=normalized_kravchuk_table(total);
-            for (int fixed=0; fixed<=N-total; ++fixed) {
-                counts[a]=fixed;
-                counts[b]=N-total-fixed;
-                auto entry=[&](int j) -> double& {
-                    counts[first]=total-j;
-                    counts[second]=j;
-                    return work(counts[1],counts[2],counts[3]);
-                };
-                for (int j=0; j<=total; ++j) line[j]=entry(j);
-                transformed.head(total+1).noalias()=U*line.head(total+1);
-                for (int j=0; j<=total; ++j) entry(j)=transformed[j];
-            }
-        }
-    };
-    apply_pair(0,1,2,3);
-    apply_pair(2,3,0,1);
-    apply_pair(0,2,1,3);
-    apply_pair(1,3,0,2);
+template<std::floating_point Real>
+SymFunction<Real> gmnk_transform(const SymFunction<Real>& input, bool normalize) {
+    // Normalized orbit coordinates, letters 00,01,10,11 (orbit_transforms.h). The two ordinary Walsh bits
+    // act on the letter pairs (00,01),(10,11) and (00,10),(01,11); for each pair the two spectator counts
+    // fix the size of the normalized binary symmetric power, a normalized Kravchuk matrix
+    SymFunction<Real> work=scale_orbits(input,OrbitScaling::Normalized);
+    apply_letter_pair_hadamard(work,0,1);
+    apply_letter_pair_hadamard(work,2,3);
+    apply_letter_pair_hadamard(work,0,2);
+    apply_letter_pair_hadamard(work,1,3);
 
     // Swapping 01 and 10 changes the ordinary dot product to the
     // symplectic pairing. Undo the orbit normalization at the output.
-    Eigen::Tensor<double,3> out(d,d,d);
-    out.setZero();
-    sym_space_loop(N,[&](int m,int n,int k) {
-        int both=(m+n-k)/2;
-        double value=work(m-both,n-both,both)*std::sqrt(multiplicity(m,n,k));
-        out(m,n,k)=normalize ? value : std::ldexp(value,N);
-    });
+    SymSpaceLayout const &layout=input.layout();
+    auto const &root=layout.sqrt_multiplicities();
+    const long double scale=normalize ? 1.0L : std::exp2(static_cast<long double>(layout.n_qubits()));
+    SymFunction<Real> out(input.layout_ptr(), SymFunction<Real>::Values::Zero(input.size()));
+    for (std::size_t i=0; i<input.size(); ++i) {
+        const OrbitCounts c=layout.counts(i);
+        out[i]=work[layout.index(OrbitCounts{c[0],c[2],c[1],c[3]})]*Real(scale*root[i]);
+    }
     return out;
 }
+
+template<std::floating_point Real>
+Eigen::Tensor<Real,3> gmnk_transform(const Eigen::Tensor<Real,3>& input, bool normalize) {
+    const auto d=input.dimension(0);
+    if (d<1 || input.dimension(1)!=d || input.dimension(2)!=d)
+        throw std::invalid_argument("gmnk_transform requires a nonempty cubic tensor");
+    return gmnk_transform(SymFunction<Real>::from_cube(input),normalize).to_cube();
+}
+
+Eigen::Tensor<double,3> gmnk_transform(const Eigen::Tensor<double,3>& input, bool normalize) {
+    return gmnk_transform<double>(input,normalize);
+}
+
+template SymFunction<double> gmnk_transform<double>(const SymFunction<double>&, bool);
+template SymFunction<long double> gmnk_transform<long double>(const SymFunction<long double>&, bool);
+
+
+template Eigen::Tensor<double,3> gmnk_transform<double>(const Eigen::Tensor<double,3>&, bool);
+template Eigen::Tensor<long double,3> gmnk_transform<long double>(const Eigen::Tensor<long double,3>&, bool);
+
